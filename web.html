@@ -310,6 +310,7 @@ var EVK = [
   ["ota", /^ota \S+ (installed|booted|ok$|set to boot|.*(rolled|rolling) back)/, "Firmware update", 1, "ok"],
   ["otax", /^ota/, "Update check", 2, "warn"],
   ["reboot", /^reboot /, "Reboot for memory", 2, "warn"],
+  ["batt", /^battery empty /, "Battery empty", 2, "warn"],
   ["tback", /^time back /, "Clock went back", 2, "warn"],
   ["wfail", /^wifi fail /, "WiFi connect failed", 2, "warn"],
   ["wlost", /^wifi lost /, "WiFi lost", 2, "warn"],

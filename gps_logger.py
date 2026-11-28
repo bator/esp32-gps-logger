@@ -78,8 +78,8 @@ WEB_AWAY = False                         # .env WEB_AWAY=1: keep the radio on
 # logger runs (dark until then). main.py keeps the boot-bypass pin.
 HELTEC_VEXT = 3                          # high: the rail of the UC6580
 HELTEC_TFT_BL = 21                       # the TFT's backlight (given to gps_tft.start)
-Pin(HELTEC_VEXT, Pin.OUT, value=1)
-Pin(HELTEC_TFT_BL, Pin.OUT, value=0)
+Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)   # (the cutoff's sleep held it
+Pin(HELTEC_TFT_BL, Pin.OUT, value=0)              # low: _vbat_sleep)
 # The battery (SH1.25-2; the board charges it and switches between USB and
 # it): VBAT through 390k/100k to GPIO1 (ADC1_CH0), GPIO2 high switches the
 # divider on (left on: 8.6 uA at 4.2 V). Measured on USB without a battery
@@ -129,6 +129,31 @@ VBAT_JUMP_MV = 45                        # mV off the last samples' median (thei
                                          # lift 180 mV. Whole mV: the device's
                                          # single precision decided the pairs
                                          # exactly 45 mV apart otherwise
+VBAT_CUTOFF = 3.0                        # V on the battery under which the
+                                         # board sleeps (_vbat_cut, _vbat_boot;
+                                         # .env VBAT_CUTOFF, 0 off): VBAT_OCV's
+                                         # 0 %. On 2026-11-28 the cell went on
+                                         # 3.00 -> 2.83 V in 2 min, then the
+                                         # board power-on booted 42 times in a
+                                         # minute until the charger, each boot
+                                         # writing LittleFS at brownout
+                                         # voltage; under 3.0 V the cell ages
+VBAT_CUT_RANGE = (2.9, 3.6)              # V a .env VBAT_CUTOFF may be
+VBAT_CUT_GAP = 5                         # s to the next measurement after a
+                                         # low one (30 otherwise): under 3.1 V
+                                         # the cell fell 50-100 mV a minute
+VBAT_RESUME = 0.5                        # V over the cutoff a wake from its
+                                         # sleep needs to go on: off the load
+                                         # the cell rests back up (by how much
+                                         # not measured), and a run there took
+                                         # it down again in minutes, writing;
+                                         # on the charger an empty cell is
+                                         # lifted past it (estimated: the lift
+                                         # is 180 mV, the charge a few % in
+                                         # minutes). A power-on boot (the reset
+                                         # button too) needs only the cutoff
+VBAT_WAKE = 600                          # s the board sleeps between checks
+VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
 VBAT_OCV = (4.08, 3.92, 3.83, 3.75, 3.66, 3.58, 3.53, 3.49, 3.44, 3.38, 3.30,
             3.21, 3.00)
 VBAT_PCT = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 2, 0)
@@ -447,9 +472,10 @@ def _status():
     print("status temp", _temp(), "hz", st["epochs"], "used", st["used"],
           "gpsloops", st["loops"], _words())
 
-def _diag_env(env):
+def _diag_env(env, said=None):
     """DIAG=<seconds> in .env: 0 turns the diagnostic log off, otherwise
-    10-3600 s between lines; anything else keeps the default."""
+    10-3600 s between lines; anything else keeps the default (the refusal
+    into said when given, as _vbat_env)."""
     global DIAG
     v = _plain(env.get("DIAG"))
     if not v:
@@ -463,7 +489,11 @@ def _diag_env(env):
     elif 10 <= n <= 3600:
         DIAG = n * 1000
     else:
-        _env_refused("DIAG", "not 0 or 10-3600 s", "%d s" % (DIAG // 1000))
+        r = ("DIAG", "not 0 or 10-3600 s", "%d s" % (DIAG // 1000))
+        if said is None:
+            _env_refused(*r)
+        else:
+            said.append(r)
 
 def _diag_write(line):
     """Append one line to DIAG_FILE (closed again, so a power-off loses at
@@ -8000,6 +8030,29 @@ _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
                                          # not, contrary measurements in a row)
 _vb_err = [0]                            # ADC errors since boot (status.json)
 _vb_left = [None]                        # _vbat_fit of the last sample
+_vb_low = [0, None]                      # measurements in a row on the battery
+                                         # under VBAT_CUTOFF, the last one's V
+
+def _vbat_read():
+    """One measurement: (median V, 10th-90th percentile spread V) of
+    VBAT_N reads, or (None, None) without an ADC (a host's tests) or after
+    a failed read (counted, a diag line a kind, the ADC made again next
+    time)."""
+    adc = getattr(machine, "ADC", None)
+    if adc is None:
+        return None, None
+    try:
+        if _vb[3] is None:
+            _vb[3] = adc(Pin(HELTEC_VBAT), atten=adc.ATTN_2_5DB)
+        r = sorted(_vb[3].read_uv() for _ in range(VBAT_N))
+    except (OSError, ValueError) as e:
+        _vb_err[0] += 1
+        _vb[3] = None
+        _bug_once("bug vbat %s" % repr(e)[:60], ("vbat", type(e)))
+        return None, None
+    k = VBAT_N // 10
+    return (round(r[VBAT_N // 2] * VBAT_DIV / 1e6, 2),
+            round((r[-1 - k] - r[k]) * VBAT_DIV / 1e6, 2))
 
 def _vbat():
     """The battery: (median V, 10th-90th percentile spread V) of VBAT_N
@@ -8008,27 +8061,23 @@ def _vbat():
     ADC (a host's tests) or after a failed read: counted (vbat_err), a diag
     line a kind, the ADC made again next time. A measurement that turns the
     verdict (battery: spread up to VBAT_SWING, or none) counts only as the
-    VBAT_AGAIN-th in a row: one stray one keeps the values before."""
-    if _recent_s(_vb[2], 30):
+    VBAT_AGAIN-th in a row: one stray one keeps the values before. Each
+    measurement on the battery under VBAT_CUTOFF counts in _vb_low (any
+    other ends the count), the next one then VBAT_CUT_GAP s on."""
+    if _recent_s(_vb[2], VBAT_CUT_GAP if _vb_low[0] else 30):
         return _vb[0], _vb[1]
     _vb[2] = _stamp()
-    adc = getattr(machine, "ADC", None)
-    if adc is None:
+    v, w = _vbat_read()
+    if v is None:
         _vb[0] = _vb[1] = None
+        _vb_low[0] = 0
         return None, None
-    try:
-        if _vb[3] is None:
-            _vb[3] = adc(Pin(HELTEC_VBAT), atten=adc.ATTN_2_5DB)
-        r = sorted(_vb[3].read_uv() for _ in range(VBAT_N))
-    except (OSError, ValueError) as e:
-        _vb_err[0] += 1
-        _vb[0] = _vb[1] = _vb[3] = None
-        _bug_once("bug vbat %s" % repr(e)[:60], ("vbat", type(e)))
-        return None, None
-    k = VBAT_N // 10
-    v = round(r[VBAT_N // 2] * VBAT_DIV / 1e6, 2)
-    w = round((r[-1 - k] - r[k]) * VBAT_DIV / 1e6, 2)
     ok = w <= VBAT_SWING
+    if ok and v < VBAT_CUTOFF:
+        _vb_low[0] += 1
+        _vb_low[1] = v
+    else:
+        _vb_low[0] = 0
     if _vb[4] is None or ok == _vb[4] or _vb[5] + 1 >= VBAT_AGAIN or _vb[0] is None:
         _vb[0], _vb[1], _vb[4], _vb[5] = v, w, ok, 0
     else:
@@ -8092,7 +8141,12 @@ def vbat_tick(now):
     line, half the time left for 25 min). One sample off alone is let go:
     a noisy reading started the samples again
     (simulated: at 8 mV of noise the time left was known a quarter of the
-    time)."""
+    time). First the cutoff: VBAT_AGAIN measurements in a row on the
+    battery under VBAT_CUTOFF sleep (_vbat_cut; _vbat measures every 30
+    s, VBAT_CUT_GAP after a low one)."""
+    _vbat()
+    if VBAT_CUTOFF and _vb_low[0] >= VBAT_AGAIN:
+        _vbat_cut(_vb_low[1])
     t = uptime_s(now)
     last = _vb_jump[1] if _vb_jump[1] is not None else (
         _vb_hist[-1][0] if _vb_hist else None)
@@ -8139,6 +8193,85 @@ def vbat_tick(now):
                             - sum(x for _, x in h[-2 * k:-k])) >= VBAT_RISE * k:
         _vb_rise[0] = t                  # topped up, under VBAT_JUMP_MV
     _vb_left[0] = _vbat_fit()
+
+def _vbat_sleep():
+    """The GNSS's rail off (Vext: the receiver, its LNA, the TFT), held so
+    through the sleep (the import's Pin releases it), then deep sleep for
+    VBAT_WAKE s: the wake is a boot (cause DEEPSLEEP, _vbat_boot). Never
+    returns on the board."""
+    try:
+        Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=True)
+    except Exception:
+        pass
+    machine.deepsleep(VBAT_WAKE * 1000)
+
+def _vbat_cut(v):
+    """The battery is empty while running: the open track flushed and
+    closed (it uploads after the charge), one diag line, the radio off,
+    then _vbat_sleep."""
+    try:
+        _close_file()
+    except Exception:
+        pass
+    _diag_write("battery empty %.2f V, sleeping" % v)
+    try:
+        wifi_stop()
+    except Exception:
+        pass
+    _vbat_sleep()
+
+def _vbat_boot():
+    """At boot, before the logger writes anything (run(): .env read only):
+    VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart, all on the battery
+    (spread up to VBAT_SWING: never USB without one) and under VBAT_CUTOFF,
+    sleep again (_vbat_sleep). After the cutoff's own sleep (cause
+    DEEPSLEEP) the line is VBAT_CUTOFF + VBAT_RESUME and nothing is
+    written; a power-on boot under the cutoff writes one diag line. One
+    measurement over it, or none (no ADC, a failed read), boots."""
+    if not VBAT_CUTOFF:
+        return
+    try:
+        woke = machine.reset_cause() == machine.DEEPSLEEP_RESET
+    except Exception:
+        woke = False
+    lim = VBAT_CUTOFF + (VBAT_RESUME if woke else 0)
+    v = None
+    for i in range(VBAT_AGAIN):
+        if i:
+            time.sleep_ms(VBAT_BOOT_GAP)
+            feed()
+        x, w = _vbat_read()
+        if x is None or w > VBAT_SWING or x >= lim:
+            return
+        v = x
+    if not woke:
+        _diag_write("battery empty %.2f V at boot, sleeping" % v)
+    _vbat_sleep()
+
+def _vbat_env(env, said=None):
+    """VBAT_CUTOFF=<V> in .env: 0 turns the cutoff off, otherwise
+    VBAT_CUT_RANGE; anything else keeps the default. A refusal goes into
+    said when given (run(): said after _vbat_boot, which writes nothing
+    while the battery is empty)."""
+    global VBAT_CUTOFF
+    v = _plain(env.get("VBAT_CUTOFF"))
+    if not v:
+        return
+    try:
+        n = float(v)
+    except ValueError:
+        n = -1.0
+    if n == 0:
+        VBAT_CUTOFF = 0
+    elif VBAT_CUT_RANGE[0] <= n <= VBAT_CUT_RANGE[1]:
+        VBAT_CUTOFF = n
+    else:
+        r = ("VBAT_CUTOFF", "not 0 or %.1f-%.1f V" % VBAT_CUT_RANGE,
+             "%.2f V" % VBAT_CUTOFF if VBAT_CUTOFF else "off")
+        if said is None:
+            _env_refused(*r)
+        else:
+            said.append(r)
 
 def _vbat_left():
     """About how long the battery lasts, s (_vbat_fit at the last sample),
@@ -9895,8 +10028,16 @@ def run():
         wifi_reset()
         up_reset()
         env = load_env(ENV_FILE)
-        _diag_env(env)                   # (first: the other readers' .env
-        _diag_boot()                     # mistakes go to the diag, _env_refused)
+        said = []
+        _diag_env(env, said)             # (first: the other readers' .env
+        _vbat_env(env, said)             # mistakes go to the diag, _env_refused)
+        try:
+            _vbat_boot()                 # (an empty battery sleeps before
+        except Exception:                # any write; a bug in it never
+            pass                         # keeps the logger from starting)
+        for r in said:
+            _env_refused(*r)
+        _diag_boot()
         _gps_sys_env(env)
         _min_move_env(env)
         _tft_env(env)
