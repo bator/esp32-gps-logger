@@ -9633,8 +9633,8 @@ finally:
     gl._diag_write = _vb_dw
 vb_sweep = [gl._vbat_pct(2.9 + i / 1000.0) for i in range(1401)]
 _vb_reset()
-check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 84 % (the cell's curve "
-      "under load, 2026-11-25, 0 % at the board's 3.30 V); cached 30 s; the charger's swing 'none, on USB'; "
+check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell's curve "
+      "under load, the full discharge of 2026-11-28, 0 % at 3.00 V); cached 30 s; the charger's swing 'none, on USB'; "
       "one stray measurement kept out, the second turns it; a failed read counted, one "
       "diag line, the ADC made again; MemoryError and bugs go on; no ADC None, diag line "
       "unchanged",
@@ -9642,10 +9642,10 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 84 % (the cell'
       and vb_made == (gl.HELTEC_VBAT, _VbAdc.ATTN_2_5DB)
       and vb_steady == (3.95, 0.01)
       and (vb_rows["vbat"], vb_rows["vbat_swing"], vb_rows["battery"], vb_rows["vbat_pct"])
-      == (3.95, 0.01, "84 % (3.95 V)", 84) and vb_rows["vbat_err"] == 0
+      == (3.95, 0.01, "92 % (3.95 V)", 92) and vb_rows["vbat_err"] == 0
       and vb_c29 == (3.95, 0.01) and vb_c31 == (3.43, 0.0)
-      and [gl._vbat_pct(x) for x in (4.25, 4.19, 4.12, 3.80, 3.36, 3.30, 3.10, 2.9)]
-      == [100, 100, 99, 70, 5, 0, 0, 0]
+      and [gl._vbat_pct(x) for x in (4.25, 4.19, 4.07, 3.80, 3.36, 3.30, 3.10, 3.00, 2.9)]
+      == [100, 100, 99, 76, 9, 8, 3, 0, 0]
       and [gl._vbat_pct(x) for x in gl.VBAT_OCV] == list(range(100, -1, -10))
       and all(a <= b for a, b in zip(vb_sweep, vb_sweep[1:])) and vb_sweep[0] == 0
       and vb_sweep[-1] == 100
@@ -9686,7 +9686,7 @@ for h_ in ([(t, 80 - t / 120.0) for t in range(0, 541, 60)],      # under 10 min
     gl._vb_hist[:] = h_
     vl_cases.append(gl._vbat_fit())
 vl_bat = gl._battery(3.95, 0.01, vl_fit)
-vl_empty = gl._battery(3.30, 0.01, 60)
+vl_empty = gl._battery(3.00, 0.01, 60)
 _vl_now, _vl_left = gl._vbat_now, gl._vbat_left
 try:
     gl._vbat_now = lambda: 65
@@ -9709,11 +9709,12 @@ try:
         gl.vbat_tick(_clock[0])
         vl_off.append(gl._vbat_left())
     vl_off_hist = len(gl._vb_hist)
-    # noise: +2 points keeps the history, one sample +5 off alone too, +5
-    # twice starts it again; +3 (30 mV here, under VBAT_JUMP_MV) never
+    # noise: +2 and +5 points (16 and 40 mV here, under VBAT_JUMP_MV) keep
+    # the history, one sample +8 (64 mV, the unplug's size) off alone too,
+    # +8 twice starts it again
     _vb_reset()
     vl_noise = []
-    for p_ in (50, 52, 57, 52, 57, 57):
+    for p_ in (50, 52, 57, 52, 60, 52, 60, 60):
         gl._vbat_now = lambda p_=p_: p_
         _clock[0] += 60000
         gl.vbat_tick(_clock[0])
@@ -9754,19 +9755,19 @@ check("VBAT-LEFT: 0.5 %/min from 65 % is ~2 h 10 min, rounded to 10 min from an 
       "none under 10 min, flat, charging or at 99 %; a minute at least, two samples 10 min "
       "apart enough; the display's '2 óra' / '45 p'; one sample a minute, 31 kept, fitted "
       "once a sample; off the charger the history starts again (not half the time left); "
-      "+2 points of noise kept, +3 and the charger and no battery start it again",
+      "+2 and +5 points of noise kept, +8 twice and the charger and no battery start it again",
       vl_fit == 7800 and [x.replace(" ", " ") for x in vl_txt]
       == ["~2 h 10 min", "~45 min", "~1 h 00 min", "~3 h 00 min", "~1 h 00 min",
           "~2 h 00 min", "~1 h 50 min"]
       and " " not in "".join(vl_txt)
       and vl_cases == [None, None, None, None, 60, 4200]
-      and vl_bat == "84 % (3.95 V), ~2 h 10 min left"
-      and vl_empty == "0 % (3.30 V), ~1 min left"
+      and vl_bat == "92 % (3.95 V), ~2 h 10 min left"
+      and vl_empty == "0 % (3.00 V), ~1 min left"
       and vl_tft == [(65, "2 óra"), (65, "1 óra"), (65, "1 óra"), (65, "59 p"), (65, "45 p"),
                      (65, "3 óra"), (65, "1 p"), (65, None), None]
       and all(x is None for x in vl_off[:30]) and vl_off_hist == 16
       and vl_off[-1] is not None and abs(vl_off[-1] - 93 * 360) < 0.2 * 93 * 360
-      and vl_noise == [1, 2, 2, 3, 3, 1]
+      and vl_noise == [1, 2, 3, 4, 4, 5, 5, 1]
       and vl_seen == list(range(1, 32)) + [31] * 14 and vl_span == 1800
       and vl_cached[0] == vl_cached[1] and vl_cached[0] is not None
       and vl_rows["vbat_left_s"] == vl_cached[0] and vl_rows["battery"].endswith(" left")
@@ -9777,8 +9778,8 @@ check("VBAT-LEFT: 0.5 %/min from 65 % is ~2 h 10 min, rounded to 10 min from an 
           (vl_charge, vl_none, vl_none_left)))
 
 # VBAT-TOPUP: on USB the charger topped the cell up, 4.11 -> 4.18 V (94 ->
-# 99 % on the old curve, 98 -> 100 % on the measured one; under
-# VBAT_JUMP_MV), and it settled back to 4.14 V over
+# 99 % on Meshtastic's curve, 100 % all the way on the 2026-11-28 one: from
+# 4.08 V up; under VBAT_JUMP_MV), and it settled back to 4.14 V over
 # 30 min: read as a discharge, ~15 h left while it drew 0.13 %/h (the
 # board's diag, 2026-11-23 05:30-07:02Z). No time left while a sample of
 # the last 30 min is at 99 % and up; a discharge from the top gets one.
@@ -9797,11 +9798,12 @@ try:
         vt_left.append(gl._vbat_left())
     _vb_reset()
     # a top-up that only VBAT_RISE sees (made up: the measured one clamps at
-    # 100 %): 4.03 V (91 %) up 10 mV a minute to 4.11 V (98 %), under
+    # 100 %): 3.94 V (91 %) up 10 mV a minute to 4.04 V (98 %), under
     # VBAT_JUMP_MV off the median and under 99 % all the way, then settling
-    # back 0.75 mV a minute, read as a discharge without it
-    _vt_lo = ([4.03] * 30 + [round(4.03 + 0.01 * k_, 3) for k_ in range(1, 9)]
-              + [round(4.11 - 0.00075 * k_, 4) for k_ in range(1, 51)])
+    # back 0.75 mV a minute, read as a discharge without it (~22 h left with
+    # no hold, simulated on the 2026-11-28 curve; it fires 6 samples up)
+    _vt_lo = ([3.94] * 30 + [round(3.94 + 0.01 * k_, 3) for k_ in range(1, 11)]
+              + [round(4.04 - 0.00075 * k_, 4) for k_ in range(1, 51)])
     vt_low = []
     vt_low_rise = []
     for v_ in _vt_lo:
@@ -9837,15 +9839,17 @@ check("VBAT-TOPUP: a charger's top-up on USB (to 100 %; or 91 -> 98 % 10 mV a "
 
 # VBAT-CURVE: the discharge of 2026-11-25 (tests/vbat_discharge_2026-11-25.json,
 # the board's diag, a line a minute: USB off at 11:54Z, 4.07 -> 4.01 V, 3.42 V
-# at 15:03Z, on the charger at 15:04Z) through vbat_tick. VBAT_OCV is that
-# curve with the per cent in proportion to the time (a steady draw; 90 % at
-# the unplug, 0 % 219 min after it, the last 30 min estimated): each minute's
-# per cent is within 5 points of that line (the line is how VBAT_OCV was
-# made, so this holds the table to the data, not the estimated end).
-# Meshtastic's resting table it replaced was up to 20 points off (at about
-# 3.6 V; 8 the minute the USB came off).
-# Only the unplug starts the history again (the charger's one sample at the
-# end is let go); the time left is known from 10 min after it on.
+# at 15:03Z, on the charger at 15:04Z) through vbat_tick. VBAT_OCV is the full
+# discharge of 2026-11-28 (VBAT-FULL); this one, cut short at 3.42 V, agrees:
+# each minute's per cent is within 5 points of that table's time line (a
+# steady draw from 4.01 V, 95.6 %, losing 100 % in 235.1 min), so the table
+# holds for a run it was not made from. The table of 2026-11-25 put 0 % at
+# 3.30 V; Meshtastic's resting table before it was up to 20 points off.
+# Only the unplug starts the history again, on its own sample: 4.07 V at rest
+# on USB is 99 % here, so 4.01 V (96 %) leaves the top at once (the old
+# table's 95 -> 89 % was a jump, kept from the second sample on); the
+# charger's one sample at the end is let go. The time left is known from 10
+# min after the unplug on (simulated: 180 of 190 minutes).
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-25.json")) as f:
     _vc_rows = json.load(f)["rows"]
 _vc_t = [int(r_[0][9:11]) * 60 + int(r_[0][11:13]) - (11 * 60 + 54) for r_ in _vc_rows]
@@ -9863,7 +9867,7 @@ try:
         if len(gl._vb_hist) < n0_ or (n0_ > 1 and len(gl._vb_hist) == 1):
             _vc_resets.append(t_)
         if 0 <= t_ <= 189:
-            _vc_off.append(abs(gl._vbat_pct(r_[1]) - (90 - 90 * t_ / 219.0)))
+            _vc_off.append(abs(gl._vbat_pct(r_[1]) - (95.6 - 100 * t_ / 235.1)))
             if gl._vbat_left() is not None:
                 _vc_known.append(t_)
 finally:
@@ -9873,21 +9877,81 @@ check("VBAT-CURVE: the measured discharge of 2026-11-25 reads in proportion to t
       "time (within 5 points a minute), only the unplug starts the history again, "
       "the time left known from 10 min after it",
       len(_vc_rows) == 200 and len(_vc_off) == 190 and max(_vc_off) <= 5
-      and _vc_resets == [1] and _vc_known and _vc_known[0] <= 11
+      and _vc_resets == [0] and _vc_known and _vc_known[0] <= 10
       and len(_vc_known) == 190 - _vc_known[0],
       repr((len(_vc_rows), len(_vc_off), max(_vc_off) if _vc_off else None,
             _vc_resets, _vc_known[:1], len(_vc_known))))
 
+# VBAT-FULL: the full discharge of 2026-11-28 (tests/vbat_discharge_2026-11-28.json:
+# full on the charger at 14:00Z, the USB off at ~14:02Z, 4.08 V loaded, 3.00 V
+# at 17:57Z, 2.83 V the last line at 17:59Z), what VBAT_OCV was made from
+# (100 % at the unplug, 0 % at 3.00 V 235.1 min later, the per cent in
+# proportion to the time): each minute within 6 points of that line (the
+# rows are 12-min fits, the reading whole per cent). Leaving 99 % starts the
+# history once, 5 min after the unplug; the time left is known from 15 min
+# on, within 25 % of what was left from 1 h to 200 min in (35 % from 30 min,
+# where the surface charge still flattens the fit). Under 3.2 V the cell
+# falls 40-100 mV a minute, which reads as a jump: the history starts again
+# twice in the last 4 minutes and the time left is gone there (0-4 % shown)
+with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
+    _vfl_rows = json.load(f)["rows"]
+_vfl_saved = (gl.uptime_s, gl._vbat_now)
+_vfl_up = [0]
+gl.uptime_s = lambda now=None: _vfl_up[0]
+_vfl_dev, _vfl_resets, _vfl_known, _vfl_err = [], [], [], []
+try:
+    _vb_reset()
+    for r_ in _vfl_rows:
+        s_ = int(r_[0][9:11]) * 3600 + int(r_[0][11:13]) * 60 + int(r_[0][13:15])
+        t_ = (s_ - (14 * 3600 + 2 * 60)) / 60.0
+        _vfl_up[0] = s_
+        gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
+        n0_ = len(gl._vb_hist)
+        gl.vbat_tick(0)
+        if len(gl._vb_hist) < n0_ or (n0_ > 1 and len(gl._vb_hist) == 1):
+            _vfl_resets.append(t_)
+        if 0 <= t_ <= 235.1:
+            _vfl_dev.append(abs(gl._vbat_pct(r_[1]) - (100 - 100 * t_ / 235.1)))
+        l_ = gl._vbat_left()
+        if l_ is not None and t_ >= 0:
+            _vfl_known.append(t_)
+            if 30 <= t_ <= 200:
+                rem_ = (235.1 - t_) * 60
+                _vfl_err.append((abs(l_ - rem_) / rem_, t_))
+finally:
+    gl.uptime_s, gl._vbat_now = _vfl_saved
+    _vb_reset()
+check("VBAT-FULL: the full discharge of 2026-11-28 reads in proportion to the time "
+      "(within 6 points a minute, 100 % at the unplug, 0 % at 3.00 V), one new "
+      "history at the unplug, the time left known from 15 min on, within 25 % from "
+      "1 h to 200 min (35 % from 30 min)",
+      len(_vfl_rows) == 239 and len(_vfl_dev) >= 230 and max(_vfl_dev) <= 6
+      and _vfl_resets and _vfl_resets[0] <= 6
+      and all(t_ >= 230 for t_ in _vfl_resets[1:])
+      and _vfl_known and _vfl_known[0] <= 16 and _vfl_known[-1] >= 229
+      and all(e_ <= (0.25 if t_ >= 60 else 0.35) for e_, t_ in _vfl_err),
+      repr((len(_vfl_rows), max(_vfl_dev) if _vfl_dev else None, _vfl_resets,
+            _vfl_known[:1], _vfl_known[-1:],
+            max(_vfl_err) if _vfl_err else None)))
+
 # VBAT-UNPLUG-HOLD: the charger's lift holds the time left back for
 # VBAT_RISE_HOLD (the settling on USB is no discharge), but it held on after
-# the unplug too: on 2026-11-28 (tests/vbat_charge_2026-11-28.json) the
-# charger started at 13:53Z, the USB came off at ~14:01Z, and the time left
-# would have come only at 14:54Z, an hour after the plug-in. Off the charger
-# (leaving 99 %, or a jump down) the hold ends: the time left is known 10
-# min after the unplug and stays known. A jump down off USB under 99 % (a
-# charge cut at 95 %, 4.07 -> 4.01 V) ends it too
+# the unplug too: on 2026-11-28 (tests/vbat_charge_2026-11-28.json, on into
+# tests/vbat_discharge_2026-11-28.json) the charger started at 13:53Z, the
+# USB came off at ~14:01Z, and the time left would have come only at
+# 14:54Z, an hour after the plug-in. On VBAT_OCV of 2026-11-28 the USB at
+# rest (4.06-4.07 V) and the cell's first 4 min off the charge (4.08-4.06
+# V) read 99-100 %, and the lift is no jump (99 -> 100 %, 16 mV): leaving
+# 99 % starts the history at 14:06Z (as in VBAT-FULL), the time left is
+# known from 14:16Z and stays known to 15:02Z. A lift under 99 % (made up:
+# 3.80 -> 3.98 V, 76 -> 94 %, 10 min on the charger, off at 3.83 V) holds
+# it, and the jump down off the charger ends the hold: the time left is
+# known 10 min later
 with open(os.path.join(ROOT, "tests", "vbat_charge_2026-11-28.json")) as f:
     _vh_rows = json.load(f)["rows"]
+with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
+    _vh_more = [r_[:2] for r_ in json.load(f)["rows"]
+                if "1415" < r_[0][9:13] <= "1502"]
 _vh_saved = (gl.uptime_s, gl._vbat_now)
 _vh_up = [0]
 gl.uptime_s = lambda now=None: _vh_up[0]
@@ -9895,9 +9959,9 @@ _vh = {}
 try:
     _vb_reset()
     known_ = []
-    for r_ in _vh_rows:
+    for r_ in _vh_rows + _vh_more:
         hm_ = int(r_[0][9:11]) * 60 + int(r_[0][11:13])
-        _vh_up[0] = hm_ * 60
+        _vh_up[0] = hm_ * 60 + int(r_[0][13:15])
         gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
         gl.vbat_tick(0)
         if hm_ >= 14 * 60 + 2:
@@ -9905,12 +9969,13 @@ try:
     _vh["day"] = known_
     _vb_reset()
     cut_ = []
-    seq_ = [4.07] * 40 + [4.11] * 10 + [4.01 - 0.0024 * k_ for k_ in range(25)]
+    seq_ = ([3.80 - 0.0024 * k_ for k_ in range(20)] + [3.98] * 10
+            + [3.83 - 0.0024 * k_ for k_ in range(25)])
     for i_, v_ in enumerate(seq_):
         _vh_up[0] = 60 * i_
         gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
         gl.vbat_tick(0)
-        if i_ == 40 + 10 + 24:
+        if i_ in (29, 30 + 10, 30 + 11, 30 + 24):
             cut_.append((gl._vbat_left(), gl._vb_rise[0]))
     _vh["cut"] = cut_
 finally:
@@ -9918,12 +9983,15 @@ finally:
     _vb_reset()
 _vh_first = next((hm_ for hm_, k_ in _vh["day"] if k_), None)
 check("VBAT-UNPLUG-HOLD: off the charger the hold after its lift ends: on 2026-11-28 "
-      "the time left is known from 10 min after the unplug (not an hour after the "
-      "plug-in) and stays known; a jump down off USB ends it too",
-      len(_vh_rows) == 56 and _vh_first is not None and _vh_first <= "1413"
+      "the time left is known from 14 min after the unplug (not an hour after the "
+      "plug-in) and stays known; a jump down off the charger under 99 % ends it, "
+      "the time left known 10 min later",
+      len(_vh_rows) == 56 and len(_vh_more) == 47 and _vh_first is not None
+      and _vh_first <= "1416" and _vh["day"][-1] == ("1502", True)
       and all(k_ for hm_, k_ in _vh["day"] if hm_ >= _vh_first)
-      and len(_vh["cut"]) == 1 and _vh["cut"][0][0] is not None
-      and _vh["cut"][0][1] is None,
+      and len(_vh["cut"]) == 4 and _vh["cut"][0] == (None, 21 * 60)
+      and _vh["cut"][1] == (None, None)
+      and all(l_ is not None and r_ is None for l_, r_ in _vh["cut"][2:]),
       repr((_vh_first, _vh["day"][-3:], _vh["cut"])))
 
 # VBAT-FLAT: where the cell holds out, 3.56 -> 3.40 V at the measured 2.4
@@ -9970,7 +10038,7 @@ check("VBAT-INVERSE: _vbat_v(p) back through _vbat_pct is p for 0-100 %, "
       and all(a_ > b_ for a_, b_ in zip(gl.VBAT_OCV, gl.VBAT_OCV[1:]))
       and gl._vbat_v(100) == gl._vbat_v(130) == gl.VBAT_OCV[0]
       and gl._vbat_v(0) == gl._vbat_v(-5) == gl.VBAT_OCV[-1]
-      and abs(gl._vbat_v(95) - 4.075) < 1e-9
+      and abs(gl._vbat_v(95) - 4.000) < 1e-9
       and [gl._vbat_mv(p_) for p_ in range(101)] == [int(round(v_ * 1000)) for v_ in _vi]
       and all(abs(v_ * 1000 - round(v_ * 1000)) < 1e-6 for v_ in _vi),
       repr(_vi[::10]))
@@ -28728,23 +28796,24 @@ check("UPLOAD-LEFT-FUZZ: 'left' equals count_points every tick and every track g
       "(16 runs of mixed answers, damaged files too)", _lf_bad == [], repr(_lf_bad[:3]))
 
 # VBAT-UNPLUG-TOP: off the charger's plateau the samples start again. On the
-# old curve a top-up cut at 96 % (4.20 V on the charger, 4.145 V off it) was a
-# 4-point step under the jump, and the plateau kept made the time left ~8 h
-# for ~28 min (~35 h true). On the measured one everything from 4.13 V up is
-# 100 %: off a full charge (40 min at 4.19 V, then the cell's own 4.13 V at
-# the measured 0.41 %/min) there is no step at all, and the plateau kept made
-# the time left 1-2 days for 15-20 min. Leaving 99 % starts the history: at
-# the first sample under it (the old 4.145 V, a cut at 96 %: 4.09 V, 44 mV,
-# under VBAT_JUMP_MV), and off the full charge the time left is within a
-# quarter of the true one 20 and 25 min after the unplug
+# 2026-11-25 curve (100 % at 4.13 V) a top-up cut at 96 % was 4.09 V, 44 mV
+# under VBAT_JUMP_MV, and the plateau kept made the time left 1-2 days for
+# 15-20 min. On the 2026-11-28 one (100 % at 4.08 V, 16 mV a point at the
+# top) 4.09 V is 100 % and a step under VBAT_JUMP_MV is a cut at 98 %: 4.05
+# V, 32 mV (96 % is 4.02 V, 64 mV: the jump would catch it). Off a full
+# charge (40 min at 4.19 V, then the cell's own 4.08 V at 0.41 %/min) there is
+# no step at all. Leaving 99 % starts the history: at the first sample under
+# it (a slow fall off 4.09 V: 4.05 V 59 min in; the cut at 98 %), and off the
+# full charge the time left is within a quarter of the true one 20 and 25 min
+# after the unplug (simulated at 6.5 mV of noise too: 10 seeds, 81-104 %)
 _vu_saved = (gl.uptime_s, gl._vbat_now)
 _vu_up = [1000]
 gl.uptime_s = lambda now=None: _vu_up[0]
 _vu = {}
 try:
     for name_, seq_ in (
-            ("old", [4.20] * 30 + [4.145 - 0.0006 * i_ for i_ in range(60)]),
-            ("cut", [4.20] * 30 + [4.09 - 0.0008 * i_ for i_ in range(30)])):
+            ("old", [4.20] * 30 + [4.09 - 0.0006 * i_ for i_ in range(90)]),
+            ("cut", [4.20] * 30 + [4.05 - 0.0008 * i_ for i_ in range(30)])):
         _vb_reset()
         first_ = None
         for i_, v_ in enumerate(seq_):
@@ -28769,8 +28838,8 @@ finally:
     gl.uptime_s, gl._vbat_now = _vu_saved
     _vb_reset()
 check("VBAT-UNPLUG-TOP: off the charger's plateau the samples start again at the "
-      "first sample under 99 % (a cut at 96 %, the old 4.145 V); off a full charge "
-      "(no step: 4.19 -> 4.13 V, both 100 %) the time left is within a quarter of "
+      "first sample under 99 % (a cut at 98 %, 4.05 V; a slow fall off 4.09 V); off a "
+      "full charge (no step: 4.19 -> 4.08 V, both 100 %) the time left is within a quarter of "
       "the true one 20 and 25 min after the unplug",
       _vu["cut"] == (30, 1) and _vu["old"] is not None and _vu["old"][1] == 1
       and len(_vu["full"]) == 2

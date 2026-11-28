@@ -103,42 +103,47 @@ VBAT_RISE = 3                            # %-points the mean of the last
 VBAT_RISE_N = 5                          # this many samples lies over the
                                          # mean of the ones before: the
                                          # charger topping up on USB under
-                                         # VBAT_JUMP_MV (+3 points are 12-36
-                                         # mV along VBAT_OCV, 33-36 at its top)
+                                         # VBAT_JUMP_MV (+3 points are 12-27
+                                         # mV along VBAT_OCV from 90 to 10 %,
+                                         # 48 at its top: a rise from 10 mV a
+                                         # minute there, 6 on the 2026-11-25
+                                         # table, simulated; on USB at rest
+                                         # the cell reads 99 % and up anyway)
 VBAT_RISE_HOLD = 3600                    # s without a time left after it
                                          # (the settling read as ~15 h left)
 VBAT_JUMP_MV = 45                        # mV off the last samples' median (their
                                          # per cent back on VBAT_OCV, _vbat_mv)
                                          # that are the charger, not noise. In
-                                         # mV: the curve's points are 4-12 mV,
-                                         # and 4 of them (the jump's old size)
-                                         # were 16 mV where the cell holds out,
+                                         # mV: the curve's points are 4-16 mV
+                                         # (38 under 10 %), and 4 of them (the
+                                         # jump's old size) were 16 mV where
+                                         # the cell holds out,
                                          # up to 3 resets an hour at the board's
                                          # noise (6.5 mV sigma, 2026-11-25); at
                                          # 45 none at 12 mV of noise there
                                          # (simulated). The unplug step was 60
                                          # mV (4.07 V on USB, 4.01 V on its own;
-                                         # 67 back on VBAT_OCV), the charger's
+                                         # 48-64 back on VBAT_OCV), the charger's
                                          # lift 180 mV. Whole mV: the device's
                                          # single precision decided the pairs
                                          # exactly 45 mV apart otherwise
-VBAT_OCV = (4.13, 4.02, 3.90, 3.80, 3.71, 3.61, 3.55, 3.50, 3.46, 3.41, 3.30)
+VBAT_OCV = (4.08, 3.92, 3.83, 3.75, 3.66, 3.58, 3.53, 3.49, 3.44, 3.38, 3.00)
 # V of the cell (602535, 650 mAh) at 100, 90 ... 0 %, linear between, read
-# under the board's own load: the discharge of 2026-11-25 (at home on WiFi,
-# a 3D fix, 80 MHz; 4.01 -> 3.42 V in 189 min, a sample a minute,
-# tests/vbat_discharge_2026-11-25.json), the per cent in proportion to the
-# time (a steady draw): 90 % at the unplug, 0 % 219 min after it. Meshtastic's
-# resting OCV_ARRAY it replaces read 8 points low the minute the USB came off
-# (the load's 60 mV) and up to 20 behind the time, at about 3.6 V. Not
-# measured, estimated: 100 % (4.19 V at rest less the 60 mV), the 90 % where
-# the test began (4.07 V at rest after a charge) and its end, 0 % at 3.30 V
-# (where the board stops, Heltec's datasheet: 3.3 V at least) 219 min in.
-# The test ended on the charger at 3.42 V at 189 min; 219 assumes the slope
-# doubles under 3.41 V (a LiPo's knee). Every row scales with that end: on
-# the end slope carried on (0.13 V/h, 0 % at ~240 min) the rows under 90 %
-# would be up to 30 mV lower. Off WiFi the draw is lower, so it reads a
-# little high there; on USB the board's load is off the cell, so it reads ~5
-# points high (4.07 V at rest is 95 %), more while the charger lifts it
+# under the board's own load: a full discharge, 2026-11-28 (at home on WiFi,
+# a 3D fix, 80 MHz; a sample a minute, tests/vbat_discharge_2026-11-28.json),
+# the per cent in proportion to the time (a steady draw): 100 % the minute
+# the USB came off after a full charge (4.18 V on the charger, 4.08 V loaded),
+# 0 % at 3.00 V 235 min later, 2.4 min before the board stopped (2.83 V its
+# last line; under 3.0 V the cell ages faster). Each row a linear fit over
+# 12 min of samples. The partial run of 2026-11-25 agrees: 4.01 -> 3.42 V,
+# 96 -> 17 % here, 186 min, measured 189. The 2026-11-25 table it replaces
+# (4.13 ... 3.30) put 100 % 50 mV high (the surface charge after a full
+# charge falls 4.10 -> 4.01 V in 8 min: 97 -> 89 % there, ~3 % used) and 0 %
+# at 3.30 V, 14 min before the end. Under 3.38 V (10 %) the cell falls 16
+# times as fast; the straight row there reads up to ~3 points high (3.30 V:
+# 8 %, ~5 % by the time). Off WiFi the draw is lower, so it reads a little
+# high there; on USB the board's load is off the cell, so it reads high
+# (4.07 V at rest is 100 %), more while the charger lifts it
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes

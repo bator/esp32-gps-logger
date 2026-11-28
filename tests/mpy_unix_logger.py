@@ -741,9 +741,9 @@ gl._vb_hist[:] = [(t, 80 - t / 120.0) for t in range(0, 1801, 60)]
 vb_left = gl._vbat_fit()
 gl._vb_left[0] = vb_left
 print("vbat", vb, gl._vbat_now(), vb_left, gl._tft_bat())
-check("vbat: 3.95 V is 84 %, 0.5 %/min from 65 % about 2 h 10 min, the display's text",
-      vb == (3.95, 0.0) and gl._vbat_now() == 84 and vb_left is not None
-      and 7700 <= vb_left <= 7900 and gl._tft_bat() == (84, "2 óra"))
+check("vbat: 3.95 V is 92 %, 0.5 %/min from 65 % about 2 h 10 min, the display's text",
+      vb == (3.95, 0.0) and gl._vbat_now() == 92 and vb_left is not None
+      and 7700 <= vb_left <= 7900 and gl._tft_bat() == (92, "2 óra"))
 # the jump's mV (_vbat_mv) in single precision: VBAT_OCV's points are whole mV
 # apart, so every whole per cent is its whole mV, as the host's double reads it
 # (compared as floats, the device took 20 of the 32 pairs exactly 45 mV apart
