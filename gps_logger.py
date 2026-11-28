@@ -199,6 +199,10 @@ STILL_HOME_HOLD = 60000                  # ms a departure from home waits
                                          # after the home WiFi was in range
 STILL_GAP = 30000                        # ms without a usable fix that counts
                                          # as a gap (the device may have moved)
+STILL_HOME_FIX = 300000                  # ms: an away stay whose last usable
+                                         # fix is younger when the home WiFi
+                                         # is up becomes a home stay (the fix
+                                         # lost going in); older, it ends
 STILL_GAP_STAY = 60000                   # ms: back after a gap out past
                                          # STILL_EXIT, STILL_MIN_FIXES fixes
                                          # within STILL_RADIUS of the first
@@ -3636,15 +3640,27 @@ def _still_beat(now):
         return
     if at_home():
         _still_close(now)                # also after a WiFi drop, fix or not
-        if not sl["home"] and (sl["last_at"] is None
-                               or _age_s(sl["last_at"]) >= STILL_GAP // 1000):
-            # an away stay, home now, no usable fix for STILL_GAP: the way
-            # home had no fix (a train) and no WiFi verdict (no access
-            # points at that place). Left running, it stamped the old place
-            # next morning and swallowed a trip that did not recede from it
-            _say("stay end: home without a fix")
-            log["still"] = _still_state()
-            _rt_trip()
+        la = sl["last_at"]
+        if not sl["home"] and (la is None
+                               or _age_s(la) >= STILL_GAP // 1000):
+            if la is not None and _age_s(la) < STILL_HOME_FIX // 1000:
+                # the fix lost going in, the home WiFi up a minute later
+                # (the stay's own round): the stay is at the door, as one
+                # fix now would have made it (the flip in _still_active).
+                # Ended, no stay began without a fix, and the hourly home
+                # anchor never came: 4 h 44 min without a point, 2026-11-28
+                sl["home"] = True
+                sl["hb_at"] = _stamp() - (STILL_HEARTBEAT - STILL_BACK) // 1000
+                _say("stay home: wifi, the fix lost at the door")
+            else:
+                # an away stay, home now, no usable fix for long: the way
+                # home had no fix (a train) and no WiFi verdict (no access
+                # points at that place). Left running, it stamped the old
+                # place next morning and swallowed a trip that did not
+                # recede from it
+                _say("stay end: home without a fix")
+                log["still"] = _still_state()
+                _rt_trip()
         elif sl["home"] and HOME_HEARTBEAT:
             # opt-in: an anchor point every HOME_HEARTBEAT, so a night at
             # home is a visit, not 22 h without a point (2026-11-21). The

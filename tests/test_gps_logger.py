@@ -13187,9 +13187,50 @@ for _ in range(gl.STILL_GAP // 1000):
 check("L-5b: home WiFi just after a stay began keeps the stay",
       active0 and not home0 and kept,
       "active0=%s home0=%s kept=%s" % (active0, home0, kept))
-check("L-5b: ... and STILL_GAP without a fix still ends it",
-      not sv_active())
+check("L-5b: ... and STILL_GAP without a fix makes it a home stay (the fix "
+      "lost at the door), not its end",
+      sv_active() and gl.log["still"]["home"],
+      "active=%s home=%s" % (sv_active(), gl.log["still"]["home"]))
 gl.wifi.update(state="offline", home=False)
+
+# L-5c: 2026-11-28, Fehérvár: an away stay proven at the door (09:27:15Z),
+# the fix lost going in, the home WiFi up 2 min later (09:29:18Z): it ended
+# as "home without a fix", no stay could begin without a fix, and the
+# hourly home anchor never came: no point 10:29-16:13 local. Now a home
+# stay with its anchor points; a last fix older than STILL_HOME_FIX (the
+# way home without one: a train) still ends it, as L-5
+_l5c_hh = gl.HOME_HEARTBEAT
+_l5c = []
+try:
+    gl.HOME_HEARTBEAT = 3600000
+    for pre in (60, gl.STILL_HOME_FIX // 1000 - 30,
+                gl.STILL_HOME_FIX // 1000 + 30):
+        sv_reset()
+        gl.wifi["sleep_home"] = False
+        hrnd = random.Random(7)
+        for _ in range(300):
+            sv_fix(hrnd.uniform(-8, 8), hrnd.uniform(-8, 8), 1.0)
+            if sv_active():
+                break
+        a0 = sv_active() and not gl.log["still"]["home"]
+        gl.st["valid"] = False
+        for _ in range(pre):             # indoors, the WiFi not up yet
+            hb_fix(0, 0, nofix=True, speed=0.0)
+        gl.wifi.update(state="connected", home=True)
+        n0 = len([l for l in sv_lines() if l.split(",")[2] == ""])
+        for _ in range(2 * 3600 + 60):
+            hb_fix(0, 0, nofix=True, speed=0.0)
+        beats = len([l for l in sv_lines() if l.split(",")[2] == ""]) - n0
+        _l5c.append((pre, a0, sv_active(), gl.log["still"]["home"], beats))
+finally:
+    gl.HOME_HEARTBEAT = _l5c_hh
+    gl.wifi.update(state="offline", home=False)
+check("L-5c: the fix lost at the door, home WiFi 1 or 4.5 min later: a home "
+      "stay, an anchor point an hour without a fix",
+      [r[1:] for r in _l5c[:2]] == [(True, True, True, 2)] * 2, _l5c)
+check("L-5c: ... the last fix 5.5 min before the home WiFi: the stay ends, "
+      "no anchor point (the way home without a fix)",
+      _l5c[2][1:] == (True, False, False, 0), _l5c)
 
 # L-6: a drive whose fix is lost: little stays in RAM, and it is written
 sv_reset()
@@ -16113,6 +16154,7 @@ else:
         ("stay left wifi aps 3 scans 6", "stay"),
         ("stay end recede far 212", "stay"),
         ("stay end: home without a fix", "stay"),
+        ("stay home: wifi, the fix lost at the door", "stay"),
         ("stay away kept 12 out 0", "stay"),
         ("stay moved 74 m", "stay"),
         ("stay drift dropped 34 lines at home", "stay"),
