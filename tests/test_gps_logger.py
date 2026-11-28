@@ -397,6 +397,14 @@ def _reset():
     raise SystemExit("machine.reset")
 
 
+_deepsleeps = []                         # machine.deepsleep's ms, each call
+
+
+def _deepsleep(ms=None):
+    _deepsleeps.append(ms)
+    raise SystemExit("machine.deepsleep")
+
+
 class RTC(object):
     mem = b""
     dt = (2000, 1, 1, 5, 0, 0, 0, 0)     # the clock at boot (no RTC battery)
@@ -621,6 +629,8 @@ def _install_mocks():
     machine.Timer = Timer
     machine.RTC = RTC
     machine.reset = _reset
+    machine.deepsleep = _deepsleep
+    machine.DEEPSLEEP_RESET = 4
     machine.WDT_RESET = 3
     machine.PWRON_RESET = 1
     machine.SOFT_RESET = 4
@@ -726,6 +736,8 @@ sys.modules["machine"].PWRON_RESET = 1
 sys.modules["machine"].SOFT_RESET = 4
 sys.modules["machine"].HARD_RESET = 2
 sys.modules["machine"].reset_cause = lambda: _reset_cause[0]
+sys.modules["machine"].deepsleep = _deepsleep
+sys.modules["machine"].DEEPSLEEP_RESET = 4
 gl = _reload_logger()
 _EPOCH_S = gl.EPOCH_DAYS * 86400         # 1970 -> the firmware's 2020
 
@@ -16345,6 +16357,8 @@ else:
         ("reboot tls memory 3", "reboot"),
         ("reboot low idf 40 KB 300 s", "reboot"),
         ("reboot guarded memory upload", "reboot"),
+        ("battery empty 2.97 V, sleeping", "batt"),
+        ("battery empty 2.91 V at boot, sleeping", "batt"),
         ("upload API_KEY in .env: a space, control or non-ASCII character",
          "env"),
         ("upload GEO_URL in .env: not http(s)://host[:port][/path]", "env"),
@@ -31277,6 +31291,242 @@ else:
 gl.DIAG, gl.DIAG_FILE, gl.DIAG_OLD, gl.free, gl.DIAG_MAX = _rv_saved
 diag_clear()
 shutil.rmtree(_rv_td, ignore_errors=True)
+
+# VBAT-CUT: the low-voltage cutoff. On 2026-11-28 the cell ran on to 2.83 V,
+# then the board power-on booted 42 times in a minute until the charger, each
+# boot writing LittleFS at brownout voltage. VBAT_AGAIN measurements in a row
+# on the battery (spread up to VBAT_SWING) under VBAT_CUTOFF: the track flushed
+# and closed, one diag line, Vext off (held), deep sleep VBAT_WAKE s. At boot
+# the same before any write but one diag line; a wake from that sleep still
+# under VBAT_CUTOFF + VBAT_RESUME sleeps again writing nothing. One stray low
+# measurement, USB (the swing without a battery, the charger's lift with one)
+# and VBAT_CUTOFF=0 never sleep. .env VBAT_CUTOFF: 0 or VBAT_CUT_RANGE.
+_vc_ok = all(hasattr(gl, n_) for n_ in ("_vbat_boot", "_vbat_env", "VBAT_CUTOFF"))
+_vc_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, getattr(gl, "VBAT_CUTOFF", None),
+             gl.ENV_FILE, gl._wdt, _reset_cause[0], gl.DIAG, gl.flush)
+_vc_m = sys.modules["machine"]
+_vc_ev = []                              # what happened, in order
+
+
+class _VcPin(Pin):
+    def __init__(self, n, *a, **k):
+        Pin.__init__(self, n, *a, **k)
+        if "value" in k:
+            _vc_ev.append(("pin", n, k["value"], k.get("hold")))
+
+
+def _vc_uv(v, swing=False):
+    """32 reads: a steady battery at v V, or the charger's swing around it."""
+    u = int(v / gl.VBAT_DIV * 1e6)
+    if swing:
+        return [u - 90000 + (i * 7187) % 180000 for i in range(32)]
+    return [u] * 32
+
+
+def _vc_run_ticks(uv_at, secs, step=1):
+    """vbat_tick every step s for secs s; uv_at(t) the reads at t s. -> the
+    second it slept at, or None."""
+    _vc_ev[:] = []
+    _deepsleeps[:] = []
+    _vb_reset()
+    gl._vb_low[:] = [0, None]
+    t0 = _clock[0]
+    for t_ in range(0, secs + 1, step):
+        _clock[0] = t0 + t_ * 1000
+        _VbAdc.uv = uv_at(t_)
+        try:
+            gl.vbat_tick(_clock[0])
+        except SystemExit:
+            return t_
+    return None
+
+
+def _vc_boot(cause, uvs):
+    """_vbat_boot at reset cause cause, the reads uvs one measurement each.
+    -> whether it slept."""
+    _vc_ev[:] = []
+    _deepsleeps[:] = []
+    _reset_cause[0] = cause
+    seq_ = list(uvs)
+    orig_read = gl._vbat_read
+
+    def _read():
+        _VbAdc.uv = seq_.pop(0) if len(seq_) > 1 else seq_[0]
+        return orig_read()
+    gl._vbat_read = _read
+    try:
+        gl._vbat_boot()
+        return False
+    except SystemExit:
+        return True
+    finally:
+        gl._vbat_read = orig_read
+        _reset_cause[0] = 1
+
+
+vc = {}
+def _vc_deepsleep(ms=None):
+    _vc_ev.append(("sleep",))
+    _deepsleep(ms)
+
+
+if _vc_ok:
+    _vc_m.ADC = _VbAdc
+    _vc_m.deepsleep = _vc_deepsleep
+    try:
+        gl._diag_write = lambda ln: _vc_ev.append(("diag", ln))
+        gl._close_file = lambda fx=None: _vc_ev.append(("close",)) or True
+        gl.wifi_stop = lambda: _vc_ev.append(("wifi_stop",))
+        gl.Pin = _VcPin
+        gl.VBAT_CUTOFF = 3.0
+        gl.DIAG = 60000
+        # running: 3.95 V for 2 min, then 2.95 V (the knee): asleep at the
+        # second low measurement, VBAT_CUT_GAP s after the first
+        vc["fire_at"] = _vc_run_ticks(lambda t: _vc_uv(3.95 if t < 120 else 2.95), 300)
+        vc["fire_ev"] = list(_vc_ev)
+        vc["fire_ms"] = list(_deepsleeps)
+        # one stray low measurement between good ones: no sleep
+        _vc_st = [False]                 # the low one taken: good again
+
+        def _vc_stray(t):
+            if gl._vb_low[0]:
+                _vc_st[0] = True
+            return _vc_uv(2.95 if t >= 60 and not _vc_st[0] else 3.80)
+        vc["stray"] = _vc_run_ticks(_vc_stray, 600)
+        vc["stray_ev"] = list(_vc_ev)
+        vc["stray_seen"] = _vc_st[0]
+        # USB without a battery: the charger's swing, its median under the
+        # cutoff; USB with one: the charger's lift (4.06 V at rest)
+        vc["usb_swing"] = _vc_run_ticks(lambda t: _vc_uv(2.9, True), 600)
+        vc["usb_swing_w"] = gl._vb[1]
+        vc["usb_cell"] = _vc_run_ticks(lambda t: _vc_uv(4.06), 600)
+        # the cutoff off
+        gl.VBAT_CUTOFF = 0
+        vc["off"] = _vc_run_ticks(lambda t: _vc_uv(2.95), 300)
+        vc["off_boot"] = _vc_boot(1, [_vc_uv(2.95)])
+        gl.VBAT_CUTOFF = 3.0
+        # at boot
+        vc["b_pwr"] = (_vc_boot(1, [_vc_uv(2.95)]), list(_vc_ev), list(_deepsleeps))
+        vc["b_pwr_ok"] = _vc_boot(1, [_vc_uv(3.20)])
+        vc["b_wake"] = (_vc_boot(4, [_vc_uv(3.20)]), list(_vc_ev), list(_deepsleeps))
+        vc["b_wake_ok"] = _vc_boot(4, [_vc_uv(3.60)])
+        vc["b_stray"] = _vc_boot(1, [_vc_uv(2.95), _vc_uv(3.40)])
+        vc["b_usb"] = _vc_boot(1, [_vc_uv(2.9, True)])
+        vc["b_usb_wake"] = _vc_boot(4, [_vc_uv(3.2, True)])
+        del _vc_m.ADC
+        vc["b_noadc"] = _vc_boot(1, [_vc_uv(2.95)])
+        _vc_m.ADC = _VbAdc
+        # run(): a wake still low sleeps before any write (no diag line, no
+        # track write), a power-on boot low writes the one line; an invalid
+        # .env VBAT_CUTOFF is said only once the battery let it boot
+        _vc_env = os.path.join(diag_dir, "vc.env")
+        with open(_vc_env, "w") as f_:
+            f_.write("VBAT_CUTOFF=9\nDIAG=60\n")
+        gl.ENV_FILE = _vc_env
+        gl.flush = lambda *a, **k: _vc_ev.append(("flush",))
+        for cause_ in (4, 1):
+            _vc_ev[:] = []
+            _deepsleeps[:] = []
+            _reset_cause[0] = cause_
+            _VbAdc.uv = _vc_uv(2.95)
+            _vb_reset()
+            gl._wdt = None
+            try:
+                gl.run()
+                _vc_ev.append(("returned",))
+            except SystemExit as e_:
+                _vc_ev.append(("exit", str(e_)))
+            vc["run%d" % cause_] = (list(_vc_ev), list(_deepsleeps))
+        _reset_cause[0] = 1
+        # .env
+        said_ = []
+        gl._diag_write = said_.append
+        vc_env = []
+        for v_ in ("3.1", "3.20 # margin", "0", "2.5", "4", "abc", "nan", "", None):
+            gl.VBAT_CUTOFF = 3.0
+            gl._vbat_env({} if v_ is None else {"VBAT_CUTOFF": v_})
+            vc_env.append(gl.VBAT_CUTOFF)
+        vc["env_said"] = list(said_)
+        gl.VBAT_CUTOFF = 0
+        gl._vbat_env({"VBAT_CUTOFF": "x"})
+        vc["env_off_said"] = said_[-1]
+        del said_[:]
+        q_ = []
+        gl.VBAT_CUTOFF = 3.0
+        gl._vbat_env({"VBAT_CUTOFF": "5"}, q_)
+        gl._diag_env({"DIAG": "1"}, q_)
+        vc["env_quiet"] = (list(said_), q_)
+        vc["env"] = vc_env
+    except Exception as e_:
+        vc["bug"] = repr(e_)
+        import traceback
+        traceback.print_exc()
+    finally:
+        if hasattr(_vc_m, "ADC"):
+            del _vc_m.ADC
+        _vc_m.deepsleep = _deepsleep
+        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+         gl.ENV_FILE, gl._wdt, _reset_cause[0], gl.DIAG, gl.flush) = _vc_saved
+        _vb_reset()
+        if hasattr(gl, "_vb_low"):
+            gl._vb_low[:] = [0, None]
+_vc_vext = ("pin", gl.HELTEC_VEXT, 0, True)
+_vc_wake = gl.VBAT_WAKE * 1000 if _vc_ok else None
+check("VBAT-CUT: on the battery under VBAT_CUTOFF twice in a row while running: "
+      "the track closed, one diag line, the radio off, Vext held off, deep sleep "
+      "VBAT_WAKE (the second measurement VBAT_CUT_GAP s after the first)",
+      _vc_ok and "bug" not in vc and vc["fire_at"] is not None
+      and 120 + gl.VBAT_CUT_GAP <= vc["fire_at"] <= 120 + 30 + gl.VBAT_CUT_GAP
+      and vc["fire_ev"] == [("close",), ("diag", "battery empty 2.95 V, sleeping"),
+                            ("wifi_stop",), _vc_vext, ("sleep",)]
+      and vc["fire_ms"] == [_vc_wake],
+      repr(vc.get("bug") or (vc.get("fire_at"), vc.get("fire_ev"), vc.get("fire_ms"))))
+check("VBAT-CUT: one stray low measurement does not sleep",
+      _vc_ok and "bug" not in vc and vc["stray"] is None and vc["stray_seen"]
+      and not [e for e in vc["stray_ev"] if e[0] in ("sleep", "diag", "close")],
+      repr(vc.get("bug") or (vc.get("stray"), vc.get("stray_ev"))))
+check("VBAT-CUT: USB never sleeps: the charger's swing without a battery (its "
+      "median under the cutoff), the charger's lift with one, at boot and running; "
+      "VBAT_CUTOFF=0 never; no ADC boots",
+      _vc_ok and "bug" not in vc and vc["usb_swing"] is None
+      and vc["usb_swing_w"] > gl.VBAT_SWING and vc["usb_cell"] is None
+      and vc["off"] is None and vc["off_boot"] is False
+      and vc["b_usb"] is False and vc["b_usb_wake"] is False and vc["b_noadc"] is False,
+      repr(vc.get("bug") or [vc.get(k) for k in ("usb_swing", "usb_swing_w", "usb_cell",
+                                                 "off", "off_boot", "b_usb", "b_usb_wake",
+                                                 "b_noadc")]))
+check("VBAT-CUT: at boot, a power-on under the cutoff writes one line and sleeps "
+      "(over it boots); a wake from the cutoff's sleep under it + VBAT_RESUME sleeps "
+      "again writing nothing (over it boots); one stray low measurement boots",
+      _vc_ok and "bug" not in vc
+      and vc["b_pwr"] == (True, [("diag", "battery empty 2.95 V at boot, sleeping"),
+                                 _vc_vext, ("sleep",)], [_vc_wake])
+      and vc["b_pwr_ok"] is False
+      and vc["b_wake"] == (True, [_vc_vext, ("sleep",)], [_vc_wake])
+      and vc["b_wake_ok"] is False and vc["b_stray"] is False,
+      repr(vc.get("bug") or [vc.get(k) for k in ("b_pwr", "b_pwr_ok", "b_wake",
+                                                 "b_wake_ok", "b_stray")]))
+check("VBAT-CUT: run(): a wake still low sleeps before any write (no diag line, no "
+      "track write, no .env refusal); a power-on low writes only the battery line; "
+      "the import's Vext releases the hold",
+      _vc_ok and "bug" not in vc
+      and [e for e in vc["run4"][0] if e[0] != "pin"][:1] == [("sleep",)]
+      and vc["run4"][1] == [_vc_wake]
+      and [e for e in vc["run1"][0] if e[0] != "pin"][:2]
+      == [("diag", "battery empty 2.95 V at boot, sleeping"), ("sleep",)]
+      and vc["run1"][1] == [_vc_wake]
+      and "Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)" in _vb_insp.getsource(gl),
+      repr(vc.get("bug") or (vc.get("run4"), vc.get("run1"))))
+check("VBAT-CUT: .env VBAT_CUTOFF: 0 off, VBAT_CUT_RANGE taken, the rest refused "
+      "(the default kept, said by key only); before the boot check refusals wait",
+      _vc_ok and "bug" not in vc
+      and vc["env"] == [3.1, 3.2, 0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0]
+      and vc["env_said"] == ["env VBAT_CUTOFF not 0 or 2.9-3.6 V, using 3.00 V"] * 4
+      and vc["env_off_said"] == "env VBAT_CUTOFF not 0 or 2.9-3.6 V, using off"
+      and vc["env_quiet"] == ([], [("VBAT_CUTOFF", "not 0 or 2.9-3.6 V", "3.00 V"),
+                                   ("DIAG", "not 0 or 10-3600 s", "60 s")]),
+      repr(vc.get("bug") or (vc.get("env"), vc.get("env_said"), vc.get("env_off_said"),
+                             vc.get("env_quiet"))))
 
 _run_ended.append(1)
 _summary()

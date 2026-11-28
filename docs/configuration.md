@@ -121,6 +121,9 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `KEEPALIVE_MAX` | 10 min | How long a Ctrl-C timer feeds the watchdog |
 | `BOOT_OK_MS` | 60 s | Healthy loop time that clears the boot-fail counter |
 | `STATUS` | 10 min | Console `status` line interval |
+| `VBAT_CUTOFF` / `VBAT_CUT_RANGE` | 3.0 V / 2.9–3.6 V | Battery voltage under which the board closes the track, turns the GNSS off and deep-sleeps (`.env` `VBAT_CUTOFF`, 0 off); what `.env` may set |
+| `VBAT_CUT_GAP` / `VBAT_BOOT_GAP` | 5 s / 1 s | After a low measurement the next one comes this soon (30 s otherwise); the boot's measurements this far apart (`VBAT_AGAIN`, 2, in a row decide) |
+| `VBAT_WAKE` / `VBAT_RESUME` | 10 min / 0.5 V | The cutoff's sleep between checks; how far over the cutoff a wake from it must read to start (the charger), else it sleeps again writing nothing |
 | `DIAG` / `DIAG_MAX` | 60 s / 160 KB | Diagnostic log interval (`.env` `DIAG`) and size before `/diag.log` becomes `/diag.1` (the two: ~26 h of status lines, up to 320 KB of flash) |
 | `WEB` / `WEB_PORT` | on / 80 | Status page (`.env` `WEB`), its port |
 | `WEB_TIMEOUT` / `WEB_DEADLINE` / `WEB_HEAD_WAIT` | 2 s / 5 s / 1 s | How long one receive or send may wait; how long a whole request may take; how long its head may take |
