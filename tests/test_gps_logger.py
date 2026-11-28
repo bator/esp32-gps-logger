@@ -9645,8 +9645,8 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell'
       == (3.95, 0.01, "92 % (3.95 V)", 92) and vb_rows["vbat_err"] == 0
       and vb_c29 == (3.95, 0.01) and vb_c31 == (3.43, 0.0)
       and [gl._vbat_pct(x) for x in (4.25, 4.19, 4.07, 3.80, 3.36, 3.30, 3.10, 3.00, 2.9)]
-      == [100, 100, 99, 76, 9, 8, 3, 0, 0]
-      and [gl._vbat_pct(x) for x in gl.VBAT_OCV] == list(range(100, -1, -10))
+      == [100, 100, 99, 76, 9, 5, 1, 0, 0]
+      and [gl._vbat_pct(x) for x in gl.VBAT_OCV] == list(gl.VBAT_PCT)
       and all(a <= b for a, b in zip(vb_sweep, vb_sweep[1:])) and vb_sweep[0] == 0
       and vb_sweep[-1] == 100
       and len(vb_said) == 1 and vb_said[0].endswith(" vbat 3.95/0.01")
@@ -9888,17 +9888,20 @@ check("VBAT-CURVE: the measured discharge of 2026-11-25 reads in proportion to t
 # (100 % at the unplug, 0 % at 3.00 V 235.1 min later, the per cent in
 # proportion to the time): each minute within 6 points of that line (the
 # rows are 12-min fits, the reading whole per cent). Leaving 99 % starts the
-# history once, 5 min after the unplug; the time left is known from 15 min
-# on, within 25 % of what was left from 1 h to 200 min in (35 % from 30 min,
-# where the surface charge still flattens the fit). Under 3.2 V the cell
-# falls 40-100 mV a minute, which reads as a jump: the history starts again
-# twice in the last 4 minutes and the time left is gone there (0-4 % shown)
+# history once, 5 min after the unplug, and never again (under VBAT_KNEE the
+# cell's own fall of 40-100 mV a minute is no jump: read as one, the time
+# left was gone in the last 5 min); the time left is known from 15 min on
+# to the end, within 25 % of what was left from 1 h to 200 min in (35 %
+# from 30 min, where the surface charge still flattens the fit) and to
+# 220 min, and from there to 3.00 V never more than 2.5 min over it. With one straight row
+# under 10 % (3.38 -> 3.00 V) it stuck at ~18 min while 17 -> 4 were left:
+# the knots at 5 and 2 % (3.30, 3.21 V) are the time line there
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vfl_rows = json.load(f)["rows"]
 _vfl_saved = (gl.uptime_s, gl._vbat_now)
 _vfl_up = [0]
 gl.uptime_s = lambda now=None: _vfl_up[0]
-_vfl_dev, _vfl_resets, _vfl_known, _vfl_err = [], [], [], []
+_vfl_dev, _vfl_resets, _vfl_known, _vfl_err, _vfl_over = [], [], [], [], []
 try:
     _vb_reset()
     for r_ in _vfl_rows:
@@ -9915,24 +9918,30 @@ try:
         l_ = gl._vbat_left()
         if l_ is not None and t_ >= 0:
             _vfl_known.append(t_)
+            rem_ = (235.1 - t_) * 60
             if 30 <= t_ <= 200:
-                rem_ = (235.1 - t_) * 60
                 _vfl_err.append((abs(l_ - rem_) / rem_, t_))
+            elif 200 < t_ <= 220:
+                _vfl_err.append((abs(l_ - rem_) / rem_, t_))
+            elif 220 < t_ <= 235.1:
+                _vfl_over.append(((l_ - rem_) / 60.0, t_))
 finally:
     gl.uptime_s, gl._vbat_now = _vfl_saved
     _vb_reset()
 check("VBAT-FULL: the full discharge of 2026-11-28 reads in proportion to the time "
       "(within 6 points a minute, 100 % at the unplug, 0 % at 3.00 V), one new "
-      "history at the unplug, the time left known from 15 min on, within 25 % from "
-      "1 h to 200 min (35 % from 30 min)",
+      "history, at the unplug, the time left known from 15 min on to the end, within "
+      "25 % from 1 h to 220 min (35 % from 30 min), at most 2.5 min over in the last "
+      "15 min",
       len(_vfl_rows) == 239 and len(_vfl_dev) >= 230 and max(_vfl_dev) <= 6
-      and _vfl_resets and _vfl_resets[0] <= 6
-      and all(t_ >= 230 for t_ in _vfl_resets[1:])
-      and _vfl_known and _vfl_known[0] <= 16 and _vfl_known[-1] >= 229
+      and len(_vfl_resets) == 1 and _vfl_resets[0] <= 6
+      and _vfl_known and _vfl_known[0] <= 16 and _vfl_known[-1] >= 235
+      and len(_vfl_over) >= 14 and max(_vfl_over)[0] <= 2.5
       and all(e_ <= (0.25 if t_ >= 60 else 0.35) for e_, t_ in _vfl_err),
       repr((len(_vfl_rows), max(_vfl_dev) if _vfl_dev else None, _vfl_resets,
             _vfl_known[:1], _vfl_known[-1:],
-            max(_vfl_err) if _vfl_err else None)))
+            max(_vfl_err) if _vfl_err else None,
+            max(_vfl_over) if _vfl_over else None)))
 
 # VBAT-UNPLUG-HOLD: the charger's lift holds the time left back for
 # VBAT_RISE_HOLD (the settling on USB is no discharge), but it held on after
@@ -9946,7 +9955,12 @@ check("VBAT-FULL: the full discharge of 2026-11-28 reads in proportion to the ti
 # known from 14:16Z and stays known to 15:02Z. A lift under 99 % (made up:
 # 3.80 -> 3.98 V, 76 -> 94 %, 10 min on the charger, off at 3.83 V) holds
 # it, and the jump down off the charger ends the hold: the time left is
-# known 10 min later
+# known 10 min later. The real day's half sets no hold on this table (it
+# passes without ff5a0e4): "top" does, a lift from 76 % to the plateau
+# (3.80 -> 4.12 V, 100 %), held there, then off to 4.00 V (95 %, 5 mV a
+# minute): leaving
+# 99 % ends the hold, the time left known 10 min later (kept, it was gone
+# for VBAT_RISE_HOLD)
 with open(os.path.join(ROOT, "tests", "vbat_charge_2026-11-28.json")) as f:
     _vh_rows = json.load(f)["rows"]
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
@@ -9978,6 +9992,17 @@ try:
         if i_ in (29, 30 + 10, 30 + 11, 30 + 24):
             cut_.append((gl._vbat_left(), gl._vb_rise[0]))
     _vh["cut"] = cut_
+    _vb_reset()
+    top_ = []
+    seq_ = ([3.80 - 0.0024 * k_ for k_ in range(20)] + [4.12] * 10
+            + [4.00 - 0.005 * k_ for k_ in range(25)])
+    for i_, v_ in enumerate(seq_):
+        _vh_up[0] = 60 * i_
+        gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
+        gl.vbat_tick(0)
+        if i_ in (29, 30, 30 + 11, 30 + 24):
+            top_.append((gl._vbat_left(), gl._vb_rise[0]))
+    _vh["top"] = top_
 finally:
     gl.uptime_s, gl._vbat_now = _vh_saved
     _vb_reset()
@@ -9985,14 +10010,18 @@ _vh_first = next((hm_ for hm_, k_ in _vh["day"] if k_), None)
 check("VBAT-UNPLUG-HOLD: off the charger the hold after its lift ends: on 2026-11-28 "
       "the time left is known from 14 min after the unplug (not an hour after the "
       "plug-in) and stays known; a jump down off the charger under 99 % ends it, "
-      "the time left known 10 min later",
+      "and so does leaving 99 % off the charger's plateau, the time left known "
+      "10 min later",
       len(_vh_rows) == 56 and len(_vh_more) == 47 and _vh_first is not None
       and _vh_first <= "1416" and _vh["day"][-1] == ("1502", True)
       and all(k_ for hm_, k_ in _vh["day"] if hm_ >= _vh_first)
       and len(_vh["cut"]) == 4 and _vh["cut"][0] == (None, 21 * 60)
       and _vh["cut"][1] == (None, None)
-      and all(l_ is not None and r_ is None for l_, r_ in _vh["cut"][2:]),
-      repr((_vh_first, _vh["day"][-3:], _vh["cut"])))
+      and all(l_ is not None and r_ is None for l_, r_ in _vh["cut"][2:])
+      and len(_vh["top"]) == 4 and _vh["top"][0] == (None, 21 * 60)
+      and _vh["top"][1] == (None, None)
+      and all(l_ is not None and r_ is None for l_, r_ in _vh["top"][2:]),
+      repr((_vh_first, _vh["day"][-3:], _vh["cut"], _vh["top"])))
 
 # VBAT-FLAT: where the cell holds out, 3.56 -> 3.40 V at the measured 2.4
 # mV/min, a point is 4-5 mV: 4 points (the jump's old size) were 16 mV, under
