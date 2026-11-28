@@ -264,10 +264,16 @@ tell a stay from a drive, so the stay filter works on positions.
   writing the old anchor every 5 minutes until home. Where no access point
   is around while learning, or with no scans (keep-alive off, the radio
   connected), only a fix ends the stay, or:
-- **Home without a fix.** An away stay ends once the home WiFi is up and no
-  usable fix came for 30 s (`stay end: home without a fix`), counted from
-  the fix that began the stay at the earliest: the home WiFi connecting
-  just after arriving no longer ended a stay proven seconds before. Left
+- **Home without a fix.** Once the home WiFi is up and no usable fix came
+  for 30 s, an away stay whose last usable fix is under 5 minutes old
+  (`STILL_HOME_FIX`) becomes a home stay (`stay home: wifi, the fix lost at
+  the door`), as one fix there would have made it: the stay was proven at
+  the door and the fix lost going in, the home WiFi up a minute or two
+  later (the round a new stay asks for). Before, it ended, no stay could
+  begin without a fix, and the hourly home anchor (`HOME_HEARTBEAT`) never
+  came: 2026-11-28 had no point from 10:29 to 16:13. With an older last fix
+  (the way home had none: a train) the stay ends (`stay end: home without
+  a fix`), counted from the fix that began the stay at the earliest. Left
   running, it stamped the old place next morning and swallowed a trip that
   did not recede from it.
 - **Drift hold.** What a stay still being proven holds in RAM is not the
