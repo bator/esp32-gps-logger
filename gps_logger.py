@@ -92,6 +92,31 @@ VBAT_DIV = 4.9                           # (390k + 100k) / 100k
 VBAT_N = 32                              # reads a measurement
 VBAT_SWING = 0.5                         # V of 10th-90th percentile spread
                                          # above which there is no battery
+VBAT_OCV = (4.08, 3.92, 3.83, 3.75, 3.66, 3.58, 3.53, 3.49, 3.44, 3.38, 3.30,
+            3.21, 3.00)
+VBAT_PCT = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 2, 0)
+# V of the cell (602535, 650 mAh) at VBAT_PCT %, linear between, read under
+# the board's own load: a full discharge, 2026-11-28 (at home on WiFi, a 3D
+# fix, 80 MHz; a sample a minute, tests/vbat_discharge_2026-11-28.json), the
+# per cent in proportion to the time (a steady draw): 100 % the minute the
+# USB came off after a full charge (4.18 V on the charger, 4.08 V loaded),
+# 0 % at 3.00 V 235.1 min later, 2 min before the board's last line (2.83
+# V; under 3.0 V the cell ages faster). The rows from 90 to 10 % are 12-min
+# linear fits, the others the readings at their time. Under 10 % the knots
+# at 5 and 2 % follow the knee (under 3.38 V the cell falls ~16 mV a
+# minute, 6 times as fast: one straight row to 3.00 V read up to 5 points
+# high and held the time left at ~18 min while 17 -> 4 were left). Each row
+# is a whole number of mV a point from the next (_vbat_mv). The surface
+# charge after a full charge (4.08 -> 4.01 V in 8 min) still bends the top
+# row: the time left reads up to a third long from 30 min to 1 h (a knot at
+# 98 %, 4.04 V, was 20 mV a point: every other 10 mV reading on a half per
+# cent, rounded apart by the device's single precision and the host). The partial run of
+# 2026-11-25 agrees: 4.01 -> 3.42 V, 96 -> 17 % here, 186 min, measured 189.
+# The 2026-11-25 table it replaces (4.13 ... 3.30, by 10 %) put 100 % 50 mV
+# high and 0 % at 3.30 V, 14 min before the end. Off WiFi the draw is lower,
+# so it reads a little high there; on USB the board's load is off the cell,
+# so it reads high (4.07 V at rest is 99 %, 4.08 V and up 100 %), more while
+# the charger lifts it
 VBAT_AGAIN = 2                           # measurements in a row that turn the
                                          # verdict (battery / none): one stray
                                          # one is let go, its values not used
@@ -129,7 +154,7 @@ VBAT_JUMP_MV = 45                        # mV off the last samples' median (thei
                                          # lift 180 mV. Whole mV: the device's
                                          # single precision decided the pairs
                                          # exactly 45 mV apart otherwise
-VBAT_CUTOFF = 3.0                        # V on the battery under which the
+VBAT_CUTOFF = VBAT_OCV[-1]               # V on the battery under which the
                                          # board sleeps (_vbat_cut, _vbat_boot;
                                          # .env VBAT_CUTOFF, 0 off): VBAT_OCV's
                                          # 0 %. On 2026-11-28 the cell went on
@@ -154,31 +179,6 @@ VBAT_RESUME = 0.5                        # V over the cutoff a wake from its
                                          # button too) needs only the cutoff
 VBAT_WAKE = 600                          # s the board sleeps between checks
 VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
-VBAT_OCV = (4.08, 3.92, 3.83, 3.75, 3.66, 3.58, 3.53, 3.49, 3.44, 3.38, 3.30,
-            3.21, 3.00)
-VBAT_PCT = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 2, 0)
-# V of the cell (602535, 650 mAh) at VBAT_PCT %, linear between, read under
-# the board's own load: a full discharge, 2026-11-28 (at home on WiFi, a 3D
-# fix, 80 MHz; a sample a minute, tests/vbat_discharge_2026-11-28.json), the
-# per cent in proportion to the time (a steady draw): 100 % the minute the
-# USB came off after a full charge (4.18 V on the charger, 4.08 V loaded),
-# 0 % at 3.00 V 235.1 min later, 2 min before the board's last line (2.83
-# V; under 3.0 V the cell ages faster). The rows from 90 to 10 % are 12-min
-# linear fits, the others the readings at their time. Under 10 % the knots
-# at 5 and 2 % follow the knee (under 3.38 V the cell falls ~16 mV a
-# minute, 6 times as fast: one straight row to 3.00 V read up to 5 points
-# high and held the time left at ~18 min while 17 -> 4 were left). Each row
-# is a whole number of mV a point from the next (_vbat_mv). The surface
-# charge after a full charge (4.08 -> 4.01 V in 8 min) still bends the top
-# row: the time left reads up to a third long from 30 min to 1 h (a knot at
-# 98 %, 4.04 V, was 20 mV a point: every other 10 mV reading on a half per
-# cent, rounded apart by the device's single precision and the host). The partial run of
-# 2026-11-25 agrees: 4.01 -> 3.42 V, 96 -> 17 % here, 186 min, measured 189.
-# The 2026-11-25 table it replaces (4.13 ... 3.30, by 10 %) put 100 % 50 mV
-# high and 0 % at 3.30 V, 14 min before the end. Off WiFi the draw is lower,
-# so it reads a little high there; on USB the board's load is off the cell,
-# so it reads high (4.07 V at rest is 99 %, 4.08 V and up 100 %), more while
-# the charger lifts it
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes
@@ -475,7 +475,7 @@ def _status():
 def _diag_env(env, said=None):
     """DIAG=<seconds> in .env: 0 turns the diagnostic log off, otherwise
     10-3600 s between lines; anything else keeps the default (the refusal
-    into said when given, as _vbat_env)."""
+    into said when given, _env_refused)."""
     global DIAG
     v = _plain(env.get("DIAG"))
     if not v:
@@ -489,11 +489,7 @@ def _diag_env(env, said=None):
     elif 10 <= n <= 3600:
         DIAG = n * 1000
     else:
-        r = ("DIAG", "not 0 or 10-3600 s", "%d s" % (DIAG // 1000))
-        if said is None:
-            _env_refused(*r)
-        else:
-            said.append(r)
+        _env_refused("DIAG", "not 0 or 10-3600 s", "%d s" % (DIAG // 1000), said)
 
 def _diag_write(line):
     """Append one line to DIAG_FILE (closed again, so a power-off loses at
@@ -1077,9 +1073,14 @@ def _say(line):
     print(line)
     _diag_write(line)
 
-def _env_refused(key, why, used):
+def _env_refused(key, why, used, said=None):
     """A .env value refused (_say: in the field there is no console): the
-    key, why, and what is used instead, never the value itself."""
+    key, why, and what is used instead, never the value itself. Into said
+    instead when given, said later (run(): after _vbat_boot, which writes
+    nothing while the battery is empty)."""
+    if said is not None:
+        said.append((key, why, used))
+        return
     _say("env %s %s, using %s" % (key, why, used))
 
 def _load_nets(env):
@@ -8030,8 +8031,9 @@ _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
                                          # not, contrary measurements in a row)
 _vb_err = [0]                            # ADC errors since boot (status.json)
 _vb_left = [None]                        # _vbat_fit of the last sample
-_vb_low = [0, None]                      # measurements in a row on the battery
-                                         # under VBAT_CUTOFF, the last one's V
+_vb_low = [0]                            # measurements in a row on the battery
+                                         # under VBAT_CUTOFF (the last one's V
+                                         # is _vb[0]: they turn the verdict)
 
 def _vbat_read():
     """One measurement: (median V, 10th-90th percentile spread V) of
@@ -8075,7 +8077,6 @@ def _vbat():
     ok = w <= VBAT_SWING
     if ok and v < VBAT_CUTOFF:
         _vb_low[0] += 1
-        _vb_low[1] = v
     else:
         _vb_low[0] = 0
     if _vb[4] is None or ok == _vb[4] or _vb[5] + 1 >= VBAT_AGAIN or _vb[0] is None:
@@ -8084,36 +8085,34 @@ def _vbat():
         _vb[5] += 1
     return _vb[0], _vb[1]
 
+def _vb_at(x, xs, ys):
+    """ys at x on xs, both falling (VBAT_OCV and VBAT_PCT, either way
+    round), linear between, the ends held."""
+    if x >= xs[0]:
+        return ys[0]
+    for i in range(1, len(xs)):
+        if x >= xs[i]:
+            return ys[i] + (ys[i - 1] - ys[i]) * (x - xs[i]) / (xs[i - 1] - xs[i])
+    return ys[-1]
+
 def _vbat_pct(v):
     """What is left of the battery at v V, 0-100 % (VBAT_OCV at VBAT_PCT,
     linear between)."""
-    o, q = VBAT_OCV, VBAT_PCT
-    if v >= o[0]:
-        return 100
-    for i in range(1, len(o)):
-        if v >= o[i]:
-            return round(q[i] + (q[i - 1] - q[i]) * (v - o[i])
-                         / (o[i - 1] - o[i]))
-    return 0
+    return round(_vb_at(v, VBAT_OCV, VBAT_PCT))
 
 def _vbat_v(p):
     """The voltage VBAT_OCV gives p % (_vbat_pct's inverse, linear between)."""
-    o, q = VBAT_OCV, VBAT_PCT
-    if p >= 100:
-        return o[0]
-    if p <= 0:
-        return o[-1]
-    i = 1
-    while q[i] > p:
-        i += 1
-    return o[i] + (o[i - 1] - o[i]) * (p - q[i]) / (q[i - 1] - q[i])
+    return _vb_at(p, VBAT_PCT, VBAT_OCV)
+
+_VB_MV = tuple(int(x * 1000 + 0.5) for x in VBAT_OCV)   # VBAT_OCV in mV
 
 def _vbat_mv(p):
-    """_vbat_v in whole mV, what a jump is measured in: each VBAT_OCV row is
-    a whole number of mV a point from the next, so a whole per cent is a
-    whole mV, and the device's single precision compares as the tests'
-    double."""
-    return int(_vbat_v(p) * 1000 + 0.5)
+    """VBAT_OCV at a whole p % in whole mV, what a jump is measured in: each
+    row of _VB_MV is a whole number of mV a point from the next, so every
+    term is whole and the quotient exact, the device's single precision as
+    the tests' double (in V the device took 20 of the 32 pairs exactly 45
+    mV apart for a jump, the host 2)."""
+    return int(_vb_at(p, VBAT_PCT, _VB_MV))
 
 _vb_hist = []                            # [(uptime s, %)] on the battery
 
@@ -8146,7 +8145,7 @@ def vbat_tick(now):
     s, VBAT_CUT_GAP after a low one)."""
     _vbat()
     if VBAT_CUTOFF and _vb_low[0] >= VBAT_AGAIN:
-        _vbat_cut(_vb_low[1])
+        _vbat_cut(_vb[0])
     t = uptime_s(now)
     last = _vb_jump[1] if _vb_jump[1] is not None else (
         _vb_hist[-1][0] if _vb_hist else None)
@@ -8250,9 +8249,8 @@ def _vbat_boot():
 
 def _vbat_env(env, said=None):
     """VBAT_CUTOFF=<V> in .env: 0 turns the cutoff off, otherwise
-    VBAT_CUT_RANGE; anything else keeps the default. A refusal goes into
-    said when given (run(): said after _vbat_boot, which writes nothing
-    while the battery is empty)."""
+    VBAT_CUT_RANGE; anything else keeps the default (the refusal into said
+    when given, _env_refused)."""
     global VBAT_CUTOFF
     v = _plain(env.get("VBAT_CUTOFF"))
     if not v:
@@ -8266,12 +8264,8 @@ def _vbat_env(env, said=None):
     elif VBAT_CUT_RANGE[0] <= n <= VBAT_CUT_RANGE[1]:
         VBAT_CUTOFF = n
     else:
-        r = ("VBAT_CUTOFF", "not 0 or %.1f-%.1f V" % VBAT_CUT_RANGE,
-             "%.2f V" % VBAT_CUTOFF if VBAT_CUTOFF else "off")
-        if said is None:
-            _env_refused(*r)
-        else:
-            said.append(r)
+        _env_refused("VBAT_CUTOFF", "not 0 or %.1f-%.1f V" % VBAT_CUT_RANGE,
+                     "%.2f V" % VBAT_CUTOFF if VBAT_CUTOFF else "off", said)
 
 def _vbat_left():
     """About how long the battery lasts, s (_vbat_fit at the last sample),

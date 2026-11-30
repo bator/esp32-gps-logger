@@ -757,8 +757,9 @@ for p_ in range(101):
         i_ += 1
     vb_exp.append(vb_omv[i_] + (vb_omv[i_ - 1] - vb_omv[i_]) * (p_ - vb_q[i_])
                   // (vb_q[i_ - 1] - vb_q[i_]))
+vb_mv = [gl._vbat_mv(p_) for p_ in range(101)]
 check("vbat: _vbat_mv of every whole per cent is its whole mV on VBAT_OCV",
-      [gl._vbat_mv(p_) for p_ in range(101)] == vb_exp)
+      vb_mv == vb_exp and all(type(x_) is int for x_ in vb_mv))
 del machine.ADC
 gl._vb[:] = [None, None, None, None, None, 0]
 gl._vb_hist[:] = []

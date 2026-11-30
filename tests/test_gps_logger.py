@@ -10081,6 +10081,7 @@ check("VBAT-INVERSE: _vbat_v(p) back through _vbat_pct is p for 0-100 %, "
       and gl._vbat_v(0) == gl._vbat_v(-5) == gl.VBAT_OCV[-1]
       and abs(gl._vbat_v(95) - 4.000) < 1e-9
       and [gl._vbat_mv(p_) for p_ in range(101)] == [int(round(v_ * 1000)) for v_ in _vi]
+      and all(type(gl._vbat_mv(p_)) is int for p_ in range(101))
       and all(abs(v_ * 1000 - round(v_ * 1000)) < 1e-6 for v_ in _vi),
       repr(_vi[::10]))
 
@@ -31329,7 +31330,7 @@ def _vc_run_ticks(uv_at, secs, step=1):
     _vc_ev[:] = []
     _deepsleeps[:] = []
     _vb_reset()
-    gl._vb_low[:] = [0, None]
+    gl._vb_low[:] = [0]
     t0 = _clock[0]
     for t_ in range(0, secs + 1, step):
         _clock[0] = t0 + t_ * 1000
@@ -31469,7 +31470,7 @@ if _vc_ok:
          gl.ENV_FILE, gl._wdt, _reset_cause[0], gl.DIAG, gl.flush) = _vc_saved
         _vb_reset()
         if hasattr(gl, "_vb_low"):
-            gl._vb_low[:] = [0, None]
+            gl._vb_low[:] = [0]
 _vc_vext = ("pin", gl.HELTEC_VEXT, 0, True)
 _vc_wake = gl.VBAT_WAKE * 1000 if _vc_ok else None
 check("VBAT-CUT: on the battery under VBAT_CUTOFF twice in a row while running: "
