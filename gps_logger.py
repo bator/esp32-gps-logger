@@ -130,8 +130,9 @@ VBAT_PCT = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 2, 0)
 # charge after a full charge (4.08 -> 4.01 V in 8 min) still bends the top
 # row: the time left reads up to a third long from 30 min to 1 h (a knot at
 # 98 %, 4.04 V, was 20 mV a point: every other 10 mV reading on a half per
-# cent, rounded apart by the device's single precision and the host). The partial run of
-# 2026-11-25 agrees: 4.01 -> 3.42 V, 96 -> 17 % here, 186 min, measured 189.
+# cent, rounded apart by the device's single precision and the host). The
+# partial run of 2026-11-25 agrees: 4.01 -> 3.42 V, 96 -> 17 % here, 186
+# min, measured 189.
 # The 2026-11-25 table it replaces (4.13 ... 3.30, by 10 %) put 100 % 50 mV
 # high and 0 % at 3.30 V, 14 min before the end. Off WiFi the draw is lower,
 # so it reads a little high there; on USB the board's load is off the cell,
@@ -183,7 +184,7 @@ VBAT_SAY_GAP = 600                       # s between diag lines of one kind
 VBAT_JUMP_MV = 45                        # mV off the last samples' median (their
                                          # per cent back on VBAT_OCV, _vbat_mv)
                                          # that are the charger, not noise. In
-                                         # mV: the curve's points are 4-20 mV
+                                         # mV: the curve's points are 4-16 mV
                                          # (16-105 under 10 %), and 4 of them (the
                                          # jump's old size) were 16 mV where
                                          # the cell holds out,

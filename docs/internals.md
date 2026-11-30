@@ -622,3 +622,15 @@ home.
   held for a stay), and the board resets after ~1 s.
 - The [boot loop guard](usage.md#using-it) stops repeated crashes (and retries
   every 30 minutes); a failing display goes dark instead of crashing.
+- **Battery cutoff:** two measurements in a row on the battery under
+  `VBAT_CUTOFF` (3.0 V, the cell's 0 % on `VBAT_OCV`) close the track,
+  write a status line, turn the GNSS's rail off and deep-sleep for 10
+  minutes. On 2026-11-28 the cell went on 3.00 -> 2.83 V in 2 minutes,
+  then the board power-on booted 42 times in a minute, each boot writing
+  the flash at brownout voltage. A wake measures before any other init or
+  file access (`.env` too: the cutoff and the low wakes so far are in RTC
+  memory, the line after the boot-fail count's), the GNSS off, and sleeps
+  again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
+  at most), 0.1 V over the wake before (the charger), or on a USB host's
+  SOF frames. A bug in that check is a `bug vbat boot` line, and the
+  logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
