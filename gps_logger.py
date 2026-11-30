@@ -353,6 +353,12 @@ STILL_HOME_FIX = 300000                  # ms: an away stay whose last usable
                                          # fix is younger when the home WiFi
                                          # is up becomes a home stay (the fix
                                          # lost going in); older, it ends
+HOME_POS_NEAR = 300                      # m: and only with its anchor this
+                                         # close to a learned home position
+                                         # (2 km out it was kept as home)
+HOME_POS_MAX = 4                         # home positions learned (one per
+                                         # place a home network is at)
+HOME_POS_FILE = "/home_pos"              # learned positions, "lat lon" a line
 STILL_GAP_STAY = 60000                   # ms: back after a gap out past
                                          # STILL_EXIT, STILL_MIN_FIXES fixes
                                          # within STILL_RADIUS of the first
@@ -1317,6 +1323,7 @@ def wifi_reset():
                 wake=False, wake_at=None,
                 blank_rssi=None, blank_bssid=None, blank_bad=[],
                 blank_ours=False, home_aps=[], home_miss={}, learn=False,
+                home_pos=[],
                 hid_wait=ROAM_CHECK, hid_at=None, blank_any=False,
                 rounds=0, hh=None,
                 seen_at=None, seen_wait=SEEN_WAIT,
@@ -1716,6 +1723,100 @@ def _home_aps_save():
         if isinstance(e, OSError):       # (no RAM: no diag line either)
             _bug_once("bug home aps not saved %s" % repr(e)[:50],
                       ("home aps", type(e)))
+
+def _home_pos_m(a):
+    """Metres from a to the nearest learned home position, or None when
+    none is known (a new board, HOME_POS_FILE lost)."""
+    m = None
+    for p in wifi["home_pos"]:
+        d = _dist(p[0], p[1], a[0], a[1])
+        if m is None or d < m:
+            m = d
+    return m
+
+def _home_pos_learn(sl):
+    """A home stay on the home link whose anchor fixes proved (its start,
+    or a usable fix within STILL_NEAR of it): the anchor is where a home
+    network is, once a stay. One within HOME_POS_NEAR of a known position
+    is that one (first again, nothing written); a new one goes first, the
+    oldest past HOME_POS_MAX dropped, and HOME_POS_FILE is rewritten. What
+    _still_beat's flip without a fix is checked against."""
+    sl["hp"] = True
+    a = sl["anchor"]
+    hp = wifi["home_pos"]
+    for i in range(len(hp)):
+        p = hp[i]
+        if _dist(p[0], p[1], a[0], a[1]) <= HOME_POS_NEAR:
+            hp.insert(0, hp.pop(i))
+            return
+    hp.insert(0, (a[0], a[1]))
+    del hp[HOME_POS_MAX:]
+    print("stay home position learned")
+    _home_pos_save()
+
+def _home_pos_load():
+    """The home positions learned before the reboot. A missing or damaged
+    file (or a line that is no "lat lon") is no error; one that cannot be
+    read (EIO) is not saved over this boot (_home_pos_ro), as the BSSIDs."""
+    hp = wifi["home_pos"] = []
+    _home_pos_ro[0] = False
+    if not HOME_POS_FILE:
+        return
+    try:
+        f = open(HOME_POS_FILE, "rb")
+    except OSError as e:
+        if not _enoent(e):
+            _home_pos_unread(e)
+        return
+    try:
+        for _ in range(4 * HOME_POS_MAX):    # bounded, garbage lines too
+            x = f.readline(40)
+            if not x:
+                break
+            try:
+                x = x.decode().split()
+                p = (float(x[0]), float(x[1])) if len(x) == 2 else None
+            except ValueError:
+                continue                 # (no position: UnicodeError too)
+            if p and -90 <= p[0] <= 90 and -180 <= p[1] <= 180:
+                hp.append(p)
+                if len(hp) >= HOME_POS_MAX:
+                    break
+    except OSError as e:
+        _home_pos_unread(e)
+    finally:
+        f.close()
+
+_home_pos_ro = [False]                   # HOME_POS_FILE not read whole: kept
+
+def _home_pos_unread(e):
+    _home_pos_ro[0] = True
+    _bug_once("bug home pos not read %s: kept as it is this boot" % repr(e)[:50],
+              ("home pos read", type(e)))
+
+def _home_pos_save():
+    """HOME_POS_FILE rewritten (a few bytes, only when a position is new),
+    as HOME_APS_FILE: not into MIN_FREE, through a .tmp. Never raises."""
+    if not HOME_POS_FILE or _home_pos_ro[0]:
+        return
+    tmp = HOME_POS_FILE + ".tmp"
+    try:
+        room = free()
+        if room is not None and room < MIN_FREE:
+            return
+        f = open(tmp, "w")
+        try:
+            for p in wifi["home_pos"]:
+                f.write("%.6f %.6f\n" % p)
+        finally:
+            f.close()
+        os.rename(tmp, HOME_POS_FILE)
+    except (OSError, TypeError, ValueError, MemoryError) as e:
+        print("home pos", repr(e))
+        _rm(tmp)
+        if isinstance(e, OSError):
+            _bug_once("bug home pos not saved %s" % repr(e)[:50],
+                      ("home pos", type(e)))
 
 def _hidden_home_target(now, arrival=False):
     """Hidden home when a strong empty-SSID AP was seen.
@@ -2382,7 +2483,8 @@ def wifi_start(env=None):
     CPU_MHZ = _mhz_env(env, "CPU_MHZ", CPU_MHZ)
     CPU_MHZ_UPLOAD = _mhz_env(env, "CPU_MHZ_UP", CPU_MHZ_UPLOAD)
     wifi["nets"] = _load_nets(env)
-    _has_home()                          # cached for wifi_tick
+    if _has_home():                      # (cached for wifi_tick)
+        _home_pos_load()                 # where the home stays were
     for n in wifi["nets"]:
         if n.get("home") and n.get("hidden"):
             _home_aps_load()             # the hidden home's known BSSIDs
@@ -2878,7 +2980,7 @@ def _still_state():
             "gap_ref": None, "gap_seen": None, "pos": None, "qs": None,
             "far_n": 0, "far_d": 0, "far_slow": 0, "far_0": 0,
             "last_at": None, "last_d": 0, "far_at": None, "file_at": None,
-            "last_home": False,
+            "last_home": False, "door": False, "hp": False,
             "veto_at": None,
             "move_c": None, "wins": 0, "hold_tc": None, "aps": {},
             "ap_scans": 0, "ap_miss": 0, "ap_miss_at": None}
@@ -3807,22 +3909,33 @@ def _still_beat(now):
         la = sl["last_at"]
         if not sl["home"] and (la is None
                                or _age_s(la) >= STILL_GAP // 1000):
-            if la is not None and _age_s(la) < STILL_HOME_FIX // 1000:
+            m = _home_pos_m(sl["anchor"])
+            if (la is not None and _age_s(la) < STILL_HOME_FIX // 1000
+                    and (m is None or m <= HOME_POS_NEAR)):
                 # the fix lost going in, the home WiFi up a minute later
                 # (the stay's own round): the stay is at the door, as one
                 # fix now would have made it (the flip in _still_active).
                 # Ended, no stay began without a fix, and the hourly home
-                # anchor never came: 4 h 44 min without a point, 2026-11-28
+                # anchor never came: 5 h 44 min without a point, 2026-11-28.
+                # The fix's age alone is no door: a stay 2 km out, its fix
+                # lost there and home 2 min later (a car out of a garage),
+                # was stamped home 2 km out, the veto keeping it through
+                # every fix at home. So its anchor must be near a learned
+                # home position; with none learned it flips unconfirmed
+                # (door): no veto, the first usable fix decides (_still_active)
                 sl["home"] = True
+                sl["door"] = m is None
                 sl["hb_at"] = _stamp() - (STILL_HEARTBEAT - STILL_BACK) // 1000
-                _say("stay home: wifi, the fix lost at the door")
+                _say("stay home: wifi, the fix lost at the door%s"
+                     % (", unconfirmed" if m is None else ""))
             else:
                 # an away stay, home now, no usable fix for long: the way
                 # home had no fix (a train) and no WiFi verdict (no access
-                # points at that place). Left running, it stamped the old
-                # place next morning and swallowed a trip that did not
-                # recede from it
-                _say("stay end: home without a fix")
+                # points at that place); or a young one, far from home.
+                # Left running, it stamped the old place next morning and
+                # swallowed a trip that did not recede from it
+                _say("stay end: home without a fix%s"
+                     % ("" if m is None else ", %d m from home" % m))
                 log["still"] = _still_state()
                 _rt_trip()
         elif sl["home"] and HOME_HEARTBEAT:
@@ -4032,6 +4145,8 @@ def _still_enter(now, anchor, since_tc, n, c=None, fx=None):
         sl["file_at"] = _stamp()         # close failed: rotate it later
     if at_home():
         sl["home"] = True
+        if wifi["state"] == "connected":
+            _home_pos_learn(sl)          # (proven by fixes, on the home link)
     elif out:
         sl["hb_at"] = _stamp()           # (the way out goes on: no anchor
                                          # point after it)
@@ -4239,7 +4354,8 @@ def _still_active(now, pos, fx=None):
         if _still_recede(sl, d) or d > STILL_GAP_JUMP or (
                 sl["gap_n"] >= STILL_MIN_FIXES
                 and _age_s(sl["gap_at"]) >= STILL_GAP_STAY // 1000):
-            if not (sl["home"] and _home_veto(now, sl, fx)):
+            if not (sl["home"] and not sl["door"]
+                    and _home_veto(now, sl, fx)):
                 sl["far_d"] = d          # (for the "stay end" line)
                 _still_leave(fx=fx, why="gap")
                 return
@@ -4248,7 +4364,8 @@ def _still_active(now, pos, fx=None):
     elif d > STILL_EXIT and d + STILL_TOL >= sl["far_d"]:
         _ring_add(sl, now, pos, d, fx)
         if _still_recede(sl, d):
-            if not (sl["home"] and _home_veto(now, sl, fx)):
+            if not (sl["home"] and not sl["door"]
+                    and _home_veto(now, sl, fx)):
                 _still_leave(fx=fx)
                 return
             sl["far_n"], sl["far_d"], sl["far_slow"] = 0, 0, 0
@@ -4299,13 +4416,19 @@ def _still_active(now, pos, fx=None):
     sl["last_at"], sl["last_d"] = _stamp(), d
     if d > STILL_NEAR:
         sl["far_at"] = _stamp()
+    if d <= STILL_EXIT:
+        sl["door"] = False               # (a flip without a fix: at home)
     home = bool(at_home())
     if home != sl["home"]:
         sl["home"] = home
+        sl["door"] = False
         # (as if the last anchor were STILL_BACK ago: None let the next one
         # go at once, past far_at and STILL_RUN, and a home stay flipped
         # by a phone hotspot put an anchor in the first metres walked)
         sl["hb_at"] = _stamp() - (STILL_HEARTBEAT - STILL_BACK) // 1000
+    if (home and d <= STILL_NEAR and not sl["hp"]
+            and wifi["state"] == "connected"):
+        _home_pos_learn(sl)
 
 def log_tick():
     """Sample a position every SAMPLE ms and record it if it is more than

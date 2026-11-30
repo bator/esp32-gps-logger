@@ -701,6 +701,7 @@ def _reload_logger():
     m.LOWIDF_MARK = os.path.join(diag_dir, "lowidf")
     m.HIST_DIR = os.path.join(diag_dir, "hist")         # (day history)
     m.HOME_APS_FILE = None               # tests that keep BSSIDs set a path
+    m.HOME_POS_FILE = None               # (and home positions: L-5d)
     m.OTA_SEEN = None                    # (the OTA tests' builds go up and
                                          # down: OTA-SEEN sets a path)
     m.WEB = False                        # radio-sleep tests; WEB has its own
@@ -13555,6 +13556,126 @@ check("L-5c: ... the last fix 5.5 min before the home WiFi: the stay ends, "
       "no anchor point (the way home without a fix)",
       _l5c[2][1:] == (True, False, False, 0), _l5c)
 
+# L-5d: that flip trusted the fix's age alone. An away stay 2.2 km out,
+# its fix lost there and the home WiFi up 2 min later (a car out of an
+# underground garage, home without a fix) became a home stay at the old
+# place: HOME_HEARTBEAT stamped it 2.2 km from home, and with the home
+# WiFi up the veto kept it through every fix at home (no row there). Now
+# the anchor must be within HOME_POS_NEAR of a home position learned from
+# a home stay (HOME_POS_FILE), else the stay ends as L-5; with none
+# learned (a new board) the flip is unconfirmed: the first fix out past
+# STILL_EXIT is no GPS jump to veto, the stay departs
+_l5d_saved = (gl.HOME_HEARTBEAT, gl.home_in_range,
+              getattr(gl, "HOME_POS_FILE", None))
+_l5d_dir = tempfile.mkdtemp(prefix="gpxlog-l5d-")
+_l5d_hp = os.path.join(_l5d_dir, "home_pos")
+_l5d = {}
+
+
+def _l5d_stay(east, seed, n=300, until=True):
+    r = random.Random(seed)
+    for _ in range(n):
+        sv_fix(east + r.uniform(-8, 8), r.uniform(-8, 8), 1.0)
+        if until and sv_active():
+            break
+    return sv_active()
+
+
+def _l5d_far():
+    return len([l for l in sv_lines()
+                if l.split(",")[2] == "" and sv_m(l) > 1000])
+
+
+def _l5d_anchor_m():
+    a = gl.log["still"]["anchor"]
+    return None if a is None else gl._dist(47.5, 19.0, a[0], a[1])
+
+
+try:
+    gl.HOME_HEARTBEAT = 3600000
+    gl.HOME_POS_FILE = _l5d_hp
+    for kind in ("learned", "new board", "door"):
+        r = _l5d[kind] = {}
+        sv_reset(home=kind == "learned")
+        gl.wifi["sleep_home"] = False
+        if kind == "learned":
+            # a home stay with fixes, on the home link: its place learned
+            r["home"] = _l5d_stay(0, 11) and gl.log["still"]["home"]
+            _l5d_stay(0, 12, 60, False)
+            if os.path.exists(_l5d_hp):
+                with open(_l5d_hp) as f:
+                    r["file"] = [tuple(float(v) for v in x.split())
+                                 for x in f.read().splitlines()]
+            gl.wifi_reset()
+            if hasattr(gl, "_home_pos_load"):
+                gl._home_pos_load()
+            r["loaded"] = gl.wifi.get("home_pos") == r.get("file")
+            gl.wifi.update(state="offline", home=False)
+            for i in range(1, 221):      # out 2.2 km, the WiFi gone
+                sv_fix(i * 10.0, 0, 10.0)
+            r["left"] = not sv_active()
+        elif kind == "door":
+            gl.wifi["home_pos"] = [(47.5, 19.0)]
+        east = 0 if kind == "door" else 2200
+        r["away"] = _l5d_stay(east, 13) and not gl.log["still"]["home"]
+        gl.st["valid"] = False
+        for _ in range(60 if kind == "door" else 120):
+            hb_fix(0, 0, nofix=True, speed=0.0)
+        gl.wifi.update(state="connected", home=True)
+        gl.home_in_range = lambda fx=None: True
+        n0 = _l5d_far()
+        b0 = len([l for l in sv_lines() if l.split(",")[2] == ""])
+        for _ in range(2 * 3600 + 60 if kind != "new board" else 600):
+            hb_fix(0, 0, nofix=True, speed=0.0)
+        st = gl.log["still"]
+        r["flip"] = (sv_active(), st["home"], st.get("door"))
+        r["far"] = _l5d_far() - n0
+        r["beats"] = len([l for l in sv_lines() if l.split(",")[2] == ""]) - b0
+        if kind == "door":
+            continue
+        _l5d_stay(0, 14, 300, False)     # fixes at home
+        m = _l5d_anchor_m()
+        r["at"] = (sv_active() and gl.log["still"]["home"]
+                   and m is not None and m < 50)
+        gl.home_in_range = _l5d_saved[1]
+        gl.wifi.update(state="offline", home=False)
+        n1 = len(sv_lines())
+        for i in range(1, 301):          # and off north, 3 km
+            sv_fix(0, i * 10.0, 10.0)
+        r["gone"] = not sv_active() or (_l5d_anchor_m() or 0) > 1000
+        r["way"] = len([l for l in sv_lines()[n1:]
+                        if sv_m(l) > 500 and float(l.split(",")[0]) > 47.5
+                        + 400 * M_LAT])
+finally:
+    gl.HOME_HEARTBEAT, gl.home_in_range, gl.HOME_POS_FILE = _l5d_saved
+    gl.wifi.update(state="offline", home=False)
+    shutil.rmtree(_l5d_dir, ignore_errors=True)
+_r = _l5d["learned"]
+check("L-5d: a home stay on the home link learns its place (HOME_POS_FILE, "
+      "read back after a reboot)",
+      _r.get("home") and len(_r.get("file") or ()) == 1
+      and gl._dist(47.5, 19.0, *_r["file"][0]) < 20 and _r.get("loaded"),
+      _r)
+check("L-5d: an away stay 2.2 km from it, its fix lost 2 min before the "
+      "home WiFi: it ends, no anchor point out there in 2 h",
+      _r.get("left") and _r.get("away")
+      and (_r.get("flip") or ())[:2] == (False, False)
+      and _r.get("far") == 0, _r)
+check("L-5d: ... and the fixes at home make a home stay there, which "
+      "departs as any", _r.get("at") and _r.get("gone")
+      and _r.get("way", 0) > 100, _r)
+_r = _l5d["new board"]
+check("L-5d: no home position learned: the flip is unconfirmed, and the "
+      "first fixes at home 2.2 km out depart from it (no veto): a home "
+      "stay at home, which departs as any",
+      _r.get("away") and _r.get("flip") == (True, True, True)
+      and _r.get("at") and _r.get("gone") and _r.get("way", 0) > 100, _r)
+_r = _l5d["door"]
+check("L-5d: the door within HOME_POS_NEAR of a learned home: a home stay, "
+      "confirmed, an anchor point an hour without a fix (L-5c)",
+      _r.get("away") and _r.get("flip") == (True, True, False)
+      and _r.get("beats") == 2 and _r.get("far") == 0, _r)
+
 # L-6: a drive whose fix is lost: little stays in RAM, and it is written
 sv_reset()
 for i in range(10 * 60):
@@ -16478,6 +16599,8 @@ else:
         ("stay end recede far 212", "stay"),
         ("stay end: home without a fix", "stay"),
         ("stay home: wifi, the fix lost at the door", "stay"),
+        ("stay home: wifi, the fix lost at the door, unconfirmed", "stay"),
+        ("stay end: home without a fix, 2184 m from home", "stay"),
         ("stay away kept 12 out 0", "stay"),
         ("stay moved 74 m", "stay"),
         ("stay drift dropped 34 lines at home", "stay"),
@@ -16493,6 +16616,8 @@ else:
         ("web error listen OSError(23)", "bug"),
         ("web error listen socket poll 8: opened again", "bug"),
         ("bug home aps not read OSError(5): kept as it is this boot", "bug"),
+        ("bug home pos not read OSError(5): kept as it is this boot", "bug"),
+        ("bug home pos not saved OSError(28)", "bug"),
         ("bug ota seen not saved OSError(28)", "bug"),
         ("ota build 1793548800: older than build 1793548900 seen signed, "
          "refused", "otax"),

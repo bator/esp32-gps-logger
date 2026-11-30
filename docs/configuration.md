@@ -62,6 +62,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STILL_HOME_HOLD` | 60 s | Wait after a refused home departure |
 | `STILL_GAP` | 30 s | Time without a usable fix that counts as a gap |
 | `STILL_HOME_FIX` | 5 min | An away stay whose last usable fix is younger when the home WiFi is up (no fix for `STILL_GAP`) becomes a home stay; older, it ends |
+| `HOME_POS_NEAR` / `HOME_POS_MAX` / `HOME_POS_FILE` | 300 m / 4 / `/home_pos` | ... and only when its anchor is this close to a home position learned from a home stay (with none learned yet the flip is unconfirmed: no home veto until a usable fix within `STILL_EXIT`); how many are kept, newest first; the file that keeps them across reboots |
 | `STILL_GAP_STAY` / `STILL_GAP_JUMP` | 60 s / 1 km | After a gap, beyond `STILL_EXIT`: how long `STILL_MIN_FIXES` fixes within `STILL_RADIUS` must span, or one fix's distance, to end the stay |
 | `STILL_DEP_MAX` | 90 | Recent samples kept to write the way out |
 | `STILL_MEAN_N` | 1800 | Fixes the anchor mean averages over |

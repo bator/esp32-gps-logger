@@ -275,7 +275,23 @@ tell a stay from a drive, so the stay filter works on positions.
   (the way home had none: a train) the stay ends (`stay end: home without
   a fix`), counted from the fix that began the stay at the earliest. Left
   running, it stamped the old place next morning and swallowed a trip that
-  did not recede from it.
+  did not recede from it. The fix's age alone is no door: a stay 2 km out,
+  its fix lost there and the home WiFi up 2 minutes later (a car out of an
+  underground garage), became a home stay at the old place, the hourly
+  home anchor stamped it 2 km from home, and the home veto kept it through
+  every fix at home. So the stay's anchor must also be within 300 m
+  (`HOME_POS_NEAR`) of a home position; out there it ends (`stay end: home
+  without a fix, N m from home`). A home position is the anchor of a home
+  stay on the home link that fixes proved (the stay began with them, or a
+  usable fix came within 50 m of it); up to 4 are kept, newest first, in
+  `/home_pos` ("lat lon" a line, rewritten only when one is new, never into
+  the flash reserve), so they survive a reboot. With none learned yet (a
+  new board, the file lost) the flip still happens, unconfirmed (`stay
+  home: wifi, the fix lost at the door, unconfirmed`): its anchor points
+  are written as at the door, but the first usable fix decides. One within
+  150 m confirms it; out past 150 m the home veto does not hold, so a stay
+  that was not at home departs as an away one would, and the fixes at home
+  begin a home stay there.
 - **Drift hold.** What a stay still being proven holds in RAM is not the
   previous window when the open one is already 150 m beyond it (a drive),
   nor an open window that has spread out (its centroid over 100 m from both

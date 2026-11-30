@@ -29,8 +29,8 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `stay home\|away kept N out M` | A stay began; N points of the way in were kept, M of a way out already begun |
 | `stay moved D m` / `stay kept: home in range` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure refused; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
 | `stay drift dropped N lines at home` | At home (the last fix taken there too), 10 minutes without a fix: the N lines a stay being proven held within 50 m of where the fix was lost were drift, not written |
-| `stay end: home without a fix` | An away stay ended at home without a usable fix for 5 minutes (`STILL_HOME_FIX`): the way home had none |
-| `stay home: wifi, the fix lost at the door` | An away stay became a home stay: the home WiFi came up without a usable fix for 30 s, its last fix under 5 minutes old (lost going in) |
+| `stay end: home without a fix[, N m from home]` | An away stay ended at home without a usable fix for 5 minutes (`STILL_HOME_FIX`): the way home had none; or with a younger fix, its anchor N m from the nearest learned home position, more than 300 m (`HOME_POS_NEAR`): the stay was not at home |
+| `stay home: wifi, the fix lost at the door[, unconfirmed]` | An away stay became a home stay: the home WiFi came up without a usable fix for 30 s, its last fix under 5 minutes old (lost going in) and its anchor within 300 m of a learned home position. `unconfirmed`: no home position learned yet (a new board, `/home_pos` lost); the first usable fix decides, one within 150 m confirms it, one out past it is a departure the home WiFi does not veto |
 | `wifi home in range` | With `WEB`, a keep-alive scan saw home: a round starts now |
 | `upload <file> … <ms> ms` / `GEO_URL redirects (N)` / `parked <file>.err` | POST time; a redirect (not followed); an unreadable track set aside |
 | `stay left, wifi: none of N access points in M scans` | An away stay ended without a fix: its access points are gone (also in the diagnostic log as `stay left wifi`) |
