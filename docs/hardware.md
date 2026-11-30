@@ -15,6 +15,7 @@ firmware R6.0.0.0Build3700.
 | TFT (ST7735S, 160×80): SCK / MOSI / CS / DC / RST / backlight | 41 / 42 / 38 / 40 / 39 / 21 |
 | Boot bypass → GND (GPIO0, the button, is the download mode) | 7 |
 | USER button (full backlight for a minute; held at a reset it is the download mode) | 0 |
+| USB-C: the chip's USB Serial/JTAG (REPL, flashing; no TinyUSB). A host's SOF frame number tells the battery cutoff it is on a computer's USB (`USB_FRAME_REG`, not tried on the board yet) | 19 / 20 |
 
 - **Build:** `tools/build_firmware.sh` with `--migrate` once, `--flash` after. It
   needs the S3 toolchain: `~/esp/esp-idf/install.sh esp32s3`. The app (~1.4 MB) fits
@@ -44,7 +45,9 @@ firmware R6.0.0.0Build3700.
   tile in its colour with a word) and how full the flash is with how long it still
   logs (a gauge, amber from 70%, red from 90%; the time assumes moving at 1 Hz,
   standing costs next to nothing). The speed is on the status page and in
-  `status.json`. It never scrolls. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
+  `status.json`. It never scrolls. Before the battery cutoff's sleep (while it runs, or at a
+  power-on boot under the cutoff) the whole panel is an empty battery, a red outline with `0%`, at
+  full light for 3 s (`VBAT_SIGN`), then dark. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
   per cent (default 30) by day, dark once a stay has lasted `TFT_IDLE` seconds (default 300:
   the board has not moved, so nobody looks at it; on the home network with no usable fix
   for 30 s, say on a desk indoors, counts as a stay too), and dim again when it moves. It

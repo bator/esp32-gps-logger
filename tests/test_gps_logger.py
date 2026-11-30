@@ -16363,6 +16363,10 @@ else:
         ("battery empty 2.97 V, sleeping, close failed OSError(28,), 40 lines "
          "lost", "batt"),
         ("battery empty 2.91 V at boot, sleeping", "batt"),
+        ("battery empty 2.90 V at boot, on USB, not sleeping", "batt"),
+        ("battery empty 2.88 -> 2.92 V at boot, charging, not sleeping", "batt"),
+        ("battery empty 2.90 V, on USB, not sleeping", "batt"),
+        ("battery empty 2.95 V, charging, not sleeping", "batt"),
         ("upload API_KEY in .env: a space, control or non-ASCII character",
          "env"),
         ("upload GEO_URL in .env: not http(s)://host[:port][/path]", "env"),
@@ -32004,6 +32008,316 @@ check("VBAT-WAKE: RTC memory: main.py and gps_boot read the count before the "
       and _vw_rt["ok"] == b"0" + _VW_ST and _vw_rt["bump"] == (4, b"4" + _VW_ST)
       and _vw_rt["state"] == [_VW_T, _VW_T] + [None] * 8,
       repr(_vw_rt))
+
+
+# VBAT-USB: USB with a deeply discharged cell. A precharged cell reads
+# 2.8-2.95 V with a battery's tight spread, so the cutoff, which knew USB only
+# by the swing of a charger without a cell, slept on USB power, the board
+# dead to look at. A USB host's SOF frame number (USB_SERIAL_JTAG_FRAM_NUM_REG,
+# machine.mem32, mocked here) moving keeps it running, at boot and while it
+# runs (asked once a measurement); a power-on whose two measurements rise more
+# than the noise (the charger) starts, and the running cutoff then waits while
+# the cell stays over the first; a cutoff's sleep shows the empty battery on
+# the TFT first (not a wake's: Vext off). A wall charger sends no SOF.
+_vu_ok = all(hasattr(gl, n_) for n_ in ("_usb_host", "USB_FRAME_REG", "VBAT_BOOT_RISE",
+                                        "_vbat_sign", "VBAT_SIGN"))
+_vu_m = gl.machine
+_vu_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF,
+             getattr(gl, "_USB_SOF", None), gl._tft, gl.DIAG, gl.flush, gl.ENV_FILE,
+             gl._wdt, gl._diag_boot, RTC.mem, _vu_m.deepsleep, gl.load_env)
+_vu_ev = []
+vu = {}
+
+
+class _VuMem(object):
+    """machine.mem32: USB_FRAME_REG's frame number moving with the clock (a
+    host's SOF every 1 ms) over bits a real read has above it, or still."""
+    host = True
+    fail = None
+    reads = []
+
+    def __getitem__(self, a):
+        _VuMem.reads.append(a)
+        if _VuMem.fail is not None:
+            raise _VuMem.fail
+        return 0xABCDE000 | ((_clock[0] if _VuMem.host else 0x123) & 0x7FF)
+
+
+def _vu_ds(ms=None):
+    _vu_ev.append(("sleep", ms))
+    raise SystemExit("machine.deepsleep")
+
+
+def _vu_boot(cause, uvs, host, mem=None):
+    """_vbat_boot at cause, the measurements uvs (V, one each), a USB host or
+    not. -> (what it returned or "slept", the events)."""
+    _vu_ev[:] = []
+    _VuMem.host = host
+    _reset_cause[0] = cause
+    RTC.mem = (mem if mem is not None else b"0\nvbat 3000 2950 0 600 0"
+               if cause == 4 else b"")
+    seq_ = [_vc_uv(v_) for v_ in uvs]
+    orig_read = gl._vbat_read
+
+    def _read():
+        _VbAdc.uv = seq_.pop(0) if len(seq_) > 1 else seq_[0]
+        return orig_read()
+    gl._vbat_read = _read
+    _vb_reset()
+    try:
+        r_ = gl._vbat_boot()
+    except SystemExit:
+        r_ = "slept"
+    finally:
+        gl._vbat_read = orig_read
+        _reset_cause[0] = 1
+    return r_, list(_vu_ev)
+
+
+def _vu_ticks(v_at, secs, host):
+    """vbat_tick every s for secs s, the cell at v_at(t) V, a USB host or
+    not. -> (the second it slept at or None, the events, mem32 reads, low
+    measurements)."""
+    _vu_ev[:] = []
+    _VuMem.reads[:] = []
+    _VuMem.host = host
+    _vb_reset()
+    gl._vb_low[:] = [0]
+    t0, lows = _clock[0], 0
+    for t_ in range(0, secs + 1):
+        _clock[0] = t0 + t_ * 1000
+        _VbAdc.uv = _vc_uv(v_at(t_))
+        n0 = gl._vb_low[0]
+        try:
+            gl.vbat_tick(_clock[0])
+        except SystemExit:
+            return t_, list(_vu_ev), len(_VuMem.reads), lows + 1
+        lows += gl._vb_low[0] > n0
+    return None, list(_vu_ev), len(_VuMem.reads), lows
+
+
+if _vu_ok:
+    _vu_m.ADC = _VbAdc
+    _vu_m.mem32 = _VuMem()
+    _vu_m.deepsleep = _vu_ds
+    try:
+        gl._diag_write = lambda ln: _vu_ev.append(("diag", ln))
+        gl._close_file = lambda fx=None: True
+        gl.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
+        gl.flush = lambda *a, **k: None
+        gl.VBAT_CUTOFF = 3.0
+        gl.DIAG = 60000
+        gl._USB_SOF = True
+        gl._tft = None
+        # the register: its address, 11 bits, a moving one a host
+        _VuMem.reads[:] = []
+        _VuMem.host = True
+        vu["host"] = gl._usb_host()
+        vu["addr"] = list(_VuMem.reads)
+        _VuMem.host = False
+        vu["none"] = gl._usb_host()
+        _VuMem.fail = ValueError("address")
+        vu["fail"] = gl._usb_host()
+        _VuMem.fail = None
+        gl._USB_SOF = False
+        _VuMem.reads[:] = []
+        vu["not_s3"] = (gl._usb_host(), len(_VuMem.reads))
+        gl._USB_SOF = True
+        _vu_mem32 = _vu_m.mem32
+        del _vu_m.mem32
+        vu["no_mem"] = gl._usb_host()
+        _vu_m.mem32 = _vu_mem32
+        # at boot: a precharged cell on a host, a power-on and a wake, boot
+        # with a line; without a host they sleep
+        vu["b_host"] = _vu_boot(1, [2.90], True)
+        vu["b_wall"] = _vu_boot(1, [2.90], False)
+        vu["b_wake_host"] = _vu_boot(4, [3.10], True)
+        vu["b_wake_wall"] = _vu_boot(4, [3.10], False)
+        # the rise: a power-on whose second measurement is 40 mV over its
+        # first starts (the first kept for the running cutoff); 30 mV, a
+        # fall, a wake's rise (VBAT_WAKE_LIFT's) sleep
+        vu["rise"] = (_vu_boot(1, [2.88, 2.92], False), gl._vb_chg[0])
+        vu["rise30"] = _vu_boot(1, [2.88, 2.91], False)[0]
+        vu["fall"] = _vu_boot(1, [2.92, 2.88], False)[0]
+        vu["rise_wake"] = _vu_boot(4, [3.10, 3.15], False)[0]
+        vu["rise_reset"] = gl._vb_chg[0]
+        # running on a host: never asleep, one line, the register read once
+        # a measurement; the host gone, asleep at the next one
+        vu["run_host"] = _vu_ticks(lambda t: 2.90, 300, True)
+
+        def _vu_gone(t):
+            if t == 200:
+                _VuMem.host = False
+            return 2.90
+        vu["run_gone"] = _vu_ticks(_vu_gone, 400, True)
+        vu["run_wall"] = _vu_ticks(lambda t: 2.90, 300, False)
+        # running after a rise let it start (2.88 V first): over 2.91 V it
+        # waits, said once; back down to it, it sleeps
+        gl._vb_chg[0] = 2880
+        vu["run_chg"] = _vu_ticks(lambda t: 2.95 if t < 200 else 2.90, 400, False)
+        gl._vb_chg[0] = None
+        # the sign: a power-on boot's sleep starts the TFT, draws the empty
+        # battery at full light for VBAT_SIGN ms, then dark, then the sleep
+        _TftSpi.panel.clear()
+        _TftSpi.fail = False
+        _pin_levels[:] = []
+        _ft._D.pwm = None
+        _vu_t0 = _clock[0]
+        vu["sign_pwr"] = _vu_boot(1, [2.90], False)
+        _vu_bl = [(d_, c_ - _vu_t0) for n_, d_, c_ in _pin_levels if n_ == gl.HELTEC_TFT_BL]
+        _vu_ex, _vu_ey = _ft.EMPTY_X, _ft.EMPTY_Y
+        vu["sign_px"] = (_px(_vu_ex + 1, _vu_ey + 10), _px(_vu_ex + 20, _vu_ey + 13),
+                         _px(_vu_ex + _ft.EMPTY_W + 1, _vu_ey + 13), _px(5, 5),
+                         len(_TftSpi.panel))
+        vu["sign_bl"] = (_vu_bl[-2:], _clock[0] - _vu_t0)
+        # a wake's sleep: no TFT (Vext off)
+        _TftSpi.panel.clear()
+        _vu_f = _TftSpi.frames
+        vu["sign_wake"] = (_vu_boot(4, [3.10], False)[0], _TftSpi.frames - _vu_f)
+        # running: the display it has, after the radio; without one none
+        _TftSpi.panel.clear()
+        gl._tft = _ft
+        vu["sign_run"] = _vu_ticks(lambda t: 2.90, 120, False)
+        vu["sign_run_px"] = _px(_vu_ex + 1, _vu_ey + 10)
+        gl._tft = None
+        _vu_f = _TftSpi.frames
+        vu["sign_none"] = (_vu_ticks(lambda t: 2.90, 120, False)[0], _TftSpi.frames - _vu_f)
+        # an old gps_tft without empty(), a dead bus: asleep all the same
+        _vu_e = _ft.empty
+        del _ft.empty
+        try:
+            vu["sign_old"] = _vu_boot(1, [2.90], False)[0]
+        finally:
+            _ft.empty = _vu_e
+        _TftSpi.fail = True
+        try:
+            vu["sign_dead"] = _vu_boot(1, [2.90], False)[0]
+        finally:
+            _TftSpi.fail = False
+        # run(): a power-on low on a host starts and says why, after .env
+        _vu_env = os.path.join(diag_dir, "vu.env")
+        with open(_vu_env, "w") as f_:
+            f_.write("VBAT_CUTOFF=3.0\nDIAG=60\n")
+        gl.ENV_FILE = _vu_env
+
+        def _vu_db():
+            _vu_ev.append("diag_boot")
+            raise _VwStop()
+        gl._diag_boot = _vu_db
+        gl.load_env = lambda *a: _vu_ev.append("load_env") or _vu_saved[13](*a)
+        _vu_ev[:] = []
+        _VuMem.host = True
+        RTC.mem = b""
+        _VbAdc.uv = _vc_uv(2.90)
+        _vb_reset()
+        gl._wdt = None
+        try:
+            gl.run()
+            _vu_ev.append("returned")
+        except SystemExit as e_:
+            _vu_ev.append(("exit", str(e_)))
+        except _VwStop:
+            pass
+        vu["run"] = [e for e in _vu_ev if e != ("wifi_stop",)]
+    except Exception as e_:
+        vu["bug"] = repr(e_)
+        import traceback
+        traceback.print_exc()
+    finally:
+        if hasattr(_vu_m, "ADC"):
+            del _vu_m.ADC
+        if hasattr(_vu_m, "mem32"):
+            del _vu_m.mem32
+        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF, _vu_sof, gl._tft,
+         gl.DIAG, gl.flush, gl.ENV_FILE, gl._wdt, gl._diag_boot, RTC.mem,
+         _vu_m.deepsleep, gl.load_env) = _vu_saved
+        if _vu_sof is not None:
+            gl._USB_SOF = _vu_sof
+        _VuMem.host, _VuMem.fail = True, None
+        _vb_reset()
+        _reset_cause[0] = 1
+        _TftSpi.fail = False
+        if hasattr(gl, "_vb_low"):
+            gl._vb_low[:] = [0]
+        if hasattr(gl, "_vb_chg"):
+            gl._vb_chg[0] = None
+_VU_WAKE = gl.VBAT_WAKE * 1000
+check("VBAT-USB: _usb_host reads USB_SERIAL_JTAG_FRAM_NUM_REG (0x60038024) twice, "
+      "its 11 bits: moving is a host, still none; a read that raises, no ESP32-S3, "
+      "no mem32: unknown",
+      _vu_ok and "bug" not in vu and vu["host"] is True
+      and vu["addr"] == [0x60038024] * 2 and gl.USB_FRAME_REG == 0x60038024
+      and vu["none"] is False and vu["fail"] is None and vu["not_s3"] == (None, 0)
+      and vu["no_mem"] is None,
+      repr(vu.get("bug") or [vu.get(k) for k in ("host", "addr", "none", "fail", "not_s3",
+                                                 "no_mem")]))
+check("VBAT-USB: at boot a precharged cell (2.90 V, a battery's spread) on a USB "
+      "host starts, a power-on and a wake, with a line for run(); on a wall charger "
+      "(no SOF) they sleep as before",
+      _vu_ok and "bug" not in vu
+      and vu["b_host"] == ("battery empty 2.90 V at boot, on USB, not sleeping", [])
+      and vu["b_wall"][0] == "slept"
+      and vu["b_wake_host"] == ("battery empty 3.10 V at boot, on USB, not sleeping", [])
+      and vu["b_wake_wall"] == ("slept", [("sleep", 2 * _VU_WAKE)]),
+      repr(vu.get("bug") or [vu.get(k) for k in ("b_host", "b_wall", "b_wake_host",
+                                                 "b_wake_wall")]))
+check("VBAT-USB: a power-on whose second measurement rose over VBAT_BOOT_RISE "
+      "(2.88 -> 2.92 V: the charger) starts, the first kept; 30 mV, a fall and a "
+      "wake's rise sleep",
+      _vu_ok and "bug" not in vu
+      and vu["rise"] == (("battery empty 2.88 -> 2.92 V at boot, charging, not sleeping",
+                          []), 2880)
+      and vu["rise30"] == "slept" and vu["fall"] == "slept" and vu["rise_wake"] == "slept"
+      and vu["rise_reset"] is None,
+      repr(vu.get("bug") or [vu.get(k) for k in ("rise", "rise30", "fall", "rise_wake",
+                                                 "rise_reset")]))
+check("VBAT-USB: running on a USB host under the cutoff: never asleep, one line, "
+      "the register read once a measurement (not every tick); the host gone, "
+      "asleep at the next measurement; no host asleep as before",
+      _vu_ok and "bug" not in vu and vu["run_host"][0] is None
+      and [e for e in vu["run_host"][1] if e[0] == "diag"]
+      == [("diag", "battery empty 2.90 V, on USB, not sleeping")]
+      and 0 < vu["run_host"][2] <= 2 * vu["run_host"][3] < 300
+      and vu["run_gone"][0] is not None and 200 <= vu["run_gone"][0] <= 200 + gl.VBAT_CUT_GAP
+      and ("sleep", _VU_WAKE) in vu["run_gone"][1]
+      and vu["run_wall"][0] is not None and vu["run_wall"][0] <= 30 + gl.VBAT_CUT_GAP,
+      repr(vu.get("bug") or [vu.get(k) for k in ("run_host", "run_gone", "run_wall")]))
+check("VBAT-USB: running after a rise let it start: over the first measurement + "
+      "VBAT_BOOT_RISE it waits (said once), back down it sleeps",
+      _vu_ok and "bug" not in vu and vu["run_chg"][0] is not None
+      and 200 <= vu["run_chg"][0] <= 200 + 30 + gl.VBAT_CUT_GAP
+      and [e for e in vu["run_chg"][1] if e[0] == "diag"][:1]
+      == [("diag", "battery empty 2.95 V, charging, not sleeping")]
+      and len([e for e in vu["run_chg"][1] if e[0] == "diag" and "not sleeping" in e[1]]) == 1,
+      repr(vu.get("bug") or vu.get("run_chg")))
+check("VBAT-USB: a power-on boot's sleep shows the empty battery on the TFT first (a "
+      "red outline, paper inside, the whole panel) at full light for VBAT_SIGN, dark "
+      "before the sleep; a wake's sleep none (Vext off)",
+      _vu_ok and "bug" not in vu and vu["sign_pwr"][0] == "slept"
+      and [e[0] for e in vu["sign_pwr"][1]] == ["diag", "sleep"]
+      and vu["sign_px"] == (_RED_C, _PAPER_C, _RED_C, _PAPER_C, 160 * 80)
+      and vu["sign_bl"][0] == [(65535, vu["sign_bl"][0][0][1]),
+                               (0, vu["sign_bl"][0][0][1] + gl.VBAT_SIGN)]
+      and vu["sign_bl"][1] >= gl.VBAT_SIGN
+      and vu["sign_wake"] == ("slept", 0),
+      repr(vu.get("bug") or [vu.get(k) for k in ("sign_pwr", "sign_px", "sign_bl",
+                                                 "sign_wake")]))
+check("VBAT-USB: the running cutoff shows it on its display after the radio, none "
+      "without one; an old gps_tft or a dead bus sleep all the same",
+      _vu_ok and "bug" not in vu and vu["sign_run"][0] is not None
+      and vu["sign_run_px"] == _RED_C
+      and [e[0] for e in vu["sign_run"][1]][-2:] == ["wifi_stop", "sleep"]
+      and vu["sign_none"][0] is not None and vu["sign_none"][1] == 0
+      and vu["sign_old"] == "slept" and vu["sign_dead"] == "slept",
+      repr(vu.get("bug") or [vu.get(k) for k in ("sign_run", "sign_run_px", "sign_none",
+                                                 "sign_old", "sign_dead")]))
+check("VBAT-USB: run(): a power-on low on a USB host starts, its line after .env "
+      "is read, before the boot line",
+      _vu_ok and "bug" not in vu
+      and vu["run"] == ["load_env", ("diag", "battery empty 2.90 V at boot, on USB, not sleeping"),
+                        "diag_boot"]
+      and not [e for e in vu["run"] if e[0] == "sleep"],
+      repr(vu.get("bug") or vu.get("run")))
 
 _run_ended.append(1)
 _summary()

@@ -9,6 +9,7 @@
 # there is one: an outline filled to its charge, the per cent, about how long it lasts. Low zone: the GPS's quality, a tile
 # in its colour with a word, and how full the flash is with how long it still logs
 # over a gauge, amber from 70%, red from 90%. The speed is on the status page.
+# Before the battery cutoff's sleep the whole panel is an empty battery (empty).
 #
 # One band of 160x16 is all the RAM it keeps, not a 25.6 KB frame buffer, and the
 # glyphs are read from flash, 16-level (anti-aliased) GS4: a zone goes up band by
@@ -280,6 +281,26 @@ def _battery(fb, top, bat, left):
     _text(fb, _SMALL, pc, BAT_TX, base, tone)
     if left:
         _text(fb, _SMALL, left, BAT_TX + width(_SMALL, pc) + BAT_SEP, base, tone)
+
+EMPTY_X, EMPTY_Y = 41, 27                # the empty battery: its outline's top
+EMPTY_W, EMPTY_H, EMPTY_T = 52, 26, 3    # left, its size and line, the nub
+EMPTY_TX = 103                           # after it; "0%" from here
+
+def empty():
+    """The whole panel: an empty battery, a red outline with nothing in it,
+    and "0%" beside it (the logger's cutoff shows it before its sleep, the
+    next frame draws everything again)."""
+    fb, c = _D.fb, _COL[RED]
+    x, y, w, h, t = EMPTY_X, EMPTY_Y, EMPTY_W, EMPTY_H, EMPTY_T
+    rects = ((x, y, w, t), (x, y + h - t, w, t), (x, y, t, h), (x + w - t, y, t, h),
+             (x + w, y + h // 3, t + 1, h - 2 * (h // 3)))
+    for top in range(0, H, BAND_H):
+        fb.fill(_COL[PAPER])
+        for r in rects:
+            fb.fill_rect(r[0], r[1] - top, r[2], r[3], c)
+        _text(fb, _SMALL, "0%", EMPTY_TX, y + h // 2 + 5 - top, RED)
+        _send(top, BAND_H)
+    _D.top = _D.low = None
 
 def _draw_top(route, km, fix, used, clock, level, up, bat=None):
     fb = _D.fb

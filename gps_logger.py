@@ -230,7 +230,44 @@ VBAT_WAKE_LIFT = 0.1                     # V over the last low wake's reading
                                          # the cell rests back up (by how much
                                          # not measured)
 VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
+VBAT_BOOT_RISE = 0.03                    # V the boot's last measurement over
+                                         # its first that is the charger, not
+                                         # the cell: a power-on boot under the
+                                         # line starts (a discharging one under
+                                         # the boot's load does not rise; 3.3
+                                         # sigma of two of the board's 6.5 mV).
+                                         # The running cutoff then waits while
+                                         # the cell stays over that first one
+                                         # + this (_vb_chg). How fast a
+                                         # precharge lifts an empty cell is
+                                         # not measured: a slower one is the
+                                         # wakes' (VBAT_WAKE_LIFT)
+VBAT_SIGN = 3000                         # ms the TFT shows the empty battery
+                                         # before the cutoff's sleep (a running
+                                         # one, a power-on boot's; not a wake's:
+                                         # the GNSS's rail, the TFT's, is off,
+                                         # and nobody pressed anything): asleep
+                                         # it looked dead, on the charger too
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
+
+# The USB-C socket is the chip's USB Serial/JTAG (boards/GPS_LOGGER_S3: no
+# TinyUSB). A USB host sends it a SOF every 1 ms on full speed, and it keeps
+# the 11-bit frame number of the last one in USB_SERIAL_JTAG_FRAM_NUM_REG
+# (ESP32-S3 TRM, USB Serial/JTAG Controller: SOF_FRAME_INDEX, bits 10:0, RO;
+# ESP-IDF v5.5.2 soc/esp32s3 reg_base.h DR_REG_USB_SERIAL_JTAG_BASE 0x60038000,
+# usb_serial_jtag_reg.h + 0x24; its usb_serial_jtag_is_connected() goes by the
+# SOFs too). The number moving is a host: the cutoff never sleeps on it, the
+# cell under the line or not (precharged from 2.8 V it reads 2.8-2.95 V, the
+# spread of a battery). A wall charger sends no SOF, nor a host that suspended
+# the port (a laptop asleep): then the cell's rise (VBAT_BOOT_RISE) or the
+# wakes. Read through machine.mem32 on an ESP32-S3 only (elsewhere the address
+# may fault, which no except catches); not tried on the board yet.
+USB_FRAME_REG = 0x60038024               # USB_SERIAL_JTAG_FRAM_NUM_REG
+USB_FRAME_GAP = 3                        # ms between its two reads (3 SOFs)
+try:
+    _USB_SOF = sys.platform == "esp32" and "ESP32S3" in os.uname().machine
+except Exception:
+    _USB_SOF = False
 
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes
 # in st. It writes diag lines and feeds the watchdog through what is bound here.
@@ -8093,6 +8130,12 @@ _vb_left = [None]                        # _vbat_fit of the last sample
 _vb_low = [0]                            # measurements in a row on the battery
                                          # under VBAT_CUTOFF (the last one's V
                                          # is _vb[0]: they turn the verdict)
+_vb_chg = [None]                         # mV of the boot's first measurement
+                                         # when its rise let it start (the
+                                         # charger, VBAT_BOOT_RISE), or None
+_vb_kept = [0, None]                     # the low count the cutoff last went by
+                                         # (_vb_low: once a measurement) and why
+                                         # it did not sleep then (said once)
 
 def _vbat_read():
     """One measurement: (median V, 10th-90th percentile spread V) of
@@ -8201,10 +8244,20 @@ def vbat_tick(now):
     (simulated: at 8 mV of noise the time left was known a quarter of the
     time). First the cutoff: VBAT_AGAIN measurements in a row on the
     battery under VBAT_CUTOFF sleep (_vbat_cut; _vbat measures every 30
-    s, VBAT_CUT_GAP after a low one)."""
+    s, VBAT_CUT_GAP after a low one), unless _vbat_kept, asked once a
+    measurement (its reason said once a run of them)."""
     _vbat()
-    if VBAT_CUTOFF and _vb_low[0] >= VBAT_AGAIN:
-        _vbat_cut(_vb[0])
+    n = _vb_low[0] if VBAT_CUTOFF else 0
+    if n < VBAT_AGAIN:
+        _vb_kept[0], _vb_kept[1] = 0, None
+    elif n != _vb_kept[0]:
+        _vb_kept[0] = n
+        why = _vbat_kept(_vb[0])
+        if why is None:
+            _vbat_cut(_vb[0])
+        elif why != _vb_kept[1]:
+            _vb_kept[1] = why
+            _diag_write("battery empty %.2f V, %s, not sleeping" % (_vb[0], why))
     t = uptime_s(now)
     last = _vb_jump[1] if _vb_jump[1] is not None else (
         _vb_hist[-1][0] if _vb_hist else None)
@@ -8308,11 +8361,56 @@ def _vbat_sleep(r):
         pass
     machine.deepsleep(r[3] * 1000)
 
+def _usb_host():
+    """A USB host on the socket: the SOF frame number (USB_FRAME_REG) moved
+    over USB_FRAME_GAP ms. False when it did not (a wall charger, a
+    suspended host, none), None where it cannot be read (not an ESP32-S3,
+    no machine.mem32: a host's tests)."""
+    m = getattr(machine, "mem32", None)
+    if m is None or not _USB_SOF:
+        return None
+    try:
+        a = m[USB_FRAME_REG] & 0x7FF
+        time.sleep_ms(USB_FRAME_GAP)
+        return m[USB_FRAME_REG] & 0x7FF != a
+    except Exception:
+        return None
+
+def _vbat_kept(v):
+    """Why the cutoff does not sleep at v V under the line, or None:
+    "charging", the cell still over the boot's first measurement +
+    VBAT_BOOT_RISE after that rise let it start (_vb_chg), or "on USB", a
+    host's SOFs (_usb_host)."""
+    c = _vb_chg[0]
+    if c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE):
+        return "charging"
+    if _usb_host():
+        return "on USB"
+    return None
+
+def _vbat_sign(t):
+    """The empty battery on the TFT (gps_tft.empty), at full light for
+    VBAT_SIGN ms, then dark: t the running display, or None to start one
+    (a power-on boot's, before it: Vext is on). Never raises: no TFT, an
+    old gps_tft, a dead bus sleep all the same."""
+    try:
+        if t is None:
+            import gps_tft as t
+            t.start(0, HELTEC_TFT_BL)    # (dark until drawn: its random RAM)
+        t.empty()
+        t.light(100)
+        feed()
+        time.sleep_ms(VBAT_SIGN)
+        t.off()
+    except Exception:
+        pass
+
 def _vbat_cut(v):
     """The battery is empty while running: the open track flushed and
     closed (it uploads after the charge), a status line (_diag_final: the
     next boot's prev_up, as every deliberate reset), one diag line, the
-    radio off, then _vbat_sleep for VBAT_WAKE, the cutoff and v kept. A
+    radio off, the empty battery on the TFT while it runs (_vbat_sign),
+    then _vbat_sleep for VBAT_WAKE, the cutoff and v kept. A
     close that failed (False, or what it raised) is in that line with the
     batch's lines the sleep loses (the write's own error line, one per
     WERR_EVERY, need not be there, and says nothing of the sleep); it
@@ -8331,6 +8429,8 @@ def _vbat_cut(v):
         wifi_stop()
     except Exception:
         pass
+    if _tft is not None:
+        _vbat_sign(_tft)
     _vbat_sleep((_mv(VBAT_CUTOFF), _mv(v), 0, VBAT_WAKE, 0))
 
 def _vbat_boot():
@@ -8338,7 +8438,8 @@ def _vbat_boot():
     init or flash access): VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart,
     all on the battery (spread up to VBAT_SWING: never USB without one) and
     under the line, sleep again (_vbat_sleep). A power-on boot's line is
-    VBAT_CUTOFF (run() read .env for it); under it one diag line. A wake
+    VBAT_CUTOFF (run() read .env for it); under it one diag line and the
+    empty battery on the TFT (_vbat_sign). A wake
     from the cutoff's sleep (cause DEEPSLEEP) takes the cutoff from RTC
     memory (_vb_rtc: .env not read, nothing written; without it .env's):
     its line is that + VBAT_RESUME, at most VBAT_RESUME_MAX (under a full
@@ -8346,33 +8447,49 @@ def _vbat_boot():
     reading (the charger under the line: both read at rest, the GNSS off).
     Still low, the wake is counted and its reading kept, the next sleep
     twice the last, VBAT_WAKE_MAX at most. One measurement over the line,
-    or none (no ADC, a failed read), boots."""
+    or none (no ADC, a failed read), boots. Under it, it boots too on a
+    power-on whose last measurement rose VBAT_BOOT_RISE over its first
+    (the charger: _vb_chg keeps the first for the running cutoff), and on
+    a USB host's SOFs (_usb_host, after the measurements: a second and more
+    into the boot, a host's enumeration of a woken board is done by then,
+    estimated). -> the diag line of such a start, said by run() (a wake
+    writes nothing first), or None."""
+    _vb_chg[0] = None
     woke = _woke()
     r = _vb_rtc() if woke else None
     cut = _mv(VBAT_CUTOFF) if r is None else r[0]
     if not cut:
-        return
+        return None
     lim = cut
     if woke:
         lim = min(lim + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
         if r is not None and r[4]:
             lim = min(lim, r[4] + _mv(VBAT_WAKE_LIFT))
-    v = None
+    v = v0 = None
     for i in range(VBAT_AGAIN):
         if i:
             time.sleep_ms(VBAT_BOOT_GAP)
             feed()
         x, w = _vbat_read()
         if x is None or w > VBAT_SWING or _mv(x) >= lim:
-            return
+            return None
+        if v0 is None:
+            v0 = x
         v = x
+    if not woke and _mv(v) - _mv(v0) > _mv(VBAT_BOOT_RISE):
+        _vb_chg[0] = _mv(v0)
+        return "battery empty %.2f -> %.2f V at boot, charging, not sleeping" % (v0, v)
+    if _usb_host():
+        return "battery empty %.2f V at boot, on USB, not sleeping" % v
     if r is None:
         r = (cut, _mv(v), 0, VBAT_WAKE, 0)
         if not woke:
             _diag_write("battery empty %.2f V at boot, sleeping" % v)
+            _vbat_sign(None)
     if woke:
         r = (r[0], r[1], r[2] + 1, min(r[3] * 2, VBAT_WAKE_MAX), _mv(v))
     _vbat_sleep(r)
+    return None
 
 def _boot_env(said):
     """.env read at boot, the settings the battery check and the diag
@@ -10157,20 +10274,20 @@ def run():
         # resets remove: every low wake did them, the GNSS on), a wake from
         # the cutoff's sleep before even .env is read (its cutoff is in RTC
         # memory). The .env refusals wait for it (said)
-        env, said, bug = None, [], None
+        env, said, note = None, [], None
         try:
             if not _woke() or _vb_rtc() is None:
                 env = _boot_env(said)
-            _vbat_boot()
+            note = _vbat_boot()          # (why it started under the line)
         except Exception as e:           # (a bug in it never keeps the
-            bug = e                      # logger from starting: said below)
+            note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
         _vext_on()                       # (a wake kept it off)
         if env is None:
             env = _boot_env(said)
         for r in said:
             _env_refused(*r)
-        if bug is not None:
-            _diag_write("bug vbat boot %s" % repr(bug)[:80])
+        if note is not None:
+            _diag_write(note)
         _rcv.reset()
         log_reset()
         wifi_reset()
