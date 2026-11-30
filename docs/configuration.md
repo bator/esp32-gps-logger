@@ -66,7 +66,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STILL_GAP_STAY` / `STILL_GAP_JUMP` | 60 s / 1 km | After a gap, beyond `STILL_EXIT`: how long `STILL_MIN_FIXES` fixes within `STILL_RADIUS` must span, or one fix's distance, to end the stay |
 | `STILL_DEP_MAX` | 90 | Recent samples kept to write the way out |
 | `STILL_MEAN_N` | 1800 | Fixes the anchor mean averages over |
-| `HOLD_RELEASE` | 10 min | Without a fix this long, what a stay being proven holds is written (at home: dropped) |
+| `HOLD_RELEASE` | 10 min | Without a fix this long, what a stay being proven holds is written (at home: dropped); at the battery cutoff's sleep at once |
 | `STAY_WIFI` / `STAY_WIFI_LEARN` / `STAY_WIFI_MAX` | on / 3 / 16 | Away stay ends when its access points are gone: on, scans that learn them, how many kept |
 | `STAY_WIFI_MISS` / `STAY_WIFI_GONE` | 6 / 60 s | Scans in a row without any of them, and the least time they span |
 

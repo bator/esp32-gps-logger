@@ -8611,16 +8611,28 @@ def _vbat_cut(v):
     closed (it uploads after the charge), a status line (_diag_final: the
     next boot's prev_up, as every deliberate reset), one diag line, the
     radio off, the empty battery on the TFT while it runs (_vbat_sign),
-    then _vbat_sleep for VBAT_WAKE, the cutoff and v kept. A
-    close that failed (False, or what it raised) is in that line with the
-    batch's lines the sleep loses (the write's own error line, one per
-    WERR_EVERY, need not be there, and says nothing of the sleep); it
-    raises nothing: the board sleeps all the same."""
+    then _vbat_sleep for VBAT_WAKE, the cutoff and v kept. What a stay
+    still being proven holds is let go first, as HOLD_RELEASE lets it go
+    (at home the drift near the last fix dropped, the rest written): the
+    run ends here and no stay proves it, and the close kept it in RAM for
+    the sleep, the end of a trip with it (27 s of a drive's last window,
+    simulated). A close that failed (False, or what it raised) is in that
+    line with the batch's lines the sleep loses (the write's own error
+    line, one per WERR_EVERY, need not be there, and says nothing of the
+    sleep); it raises nothing: the board sleeps all the same."""
+    try:
+        sl = log["still"]
+        if not sl["active"]:
+            if sl["last_home"] and at_home():
+                _hold_drop(sl, _still_held(sl))
+            sl.update(win_at=None, prev=None, hold_tc=None)
+    except Exception:
+        pass                             # (no log yet: nothing held)
     try:
         ok = _close_file()
     except Exception as e:
         ok = e
-    n = len(log.get("batch") or ())     # (held ones too: RAM, gone asleep)
+    n = len(log.get("batch") or ())     # (RAM: gone asleep)
     _diag_final()
     _diag_write("battery empty %.2f V, sleeping%s%s" % (
         v, "" if ok is True else ", close failed" + (

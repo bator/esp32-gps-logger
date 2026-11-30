@@ -9906,21 +9906,127 @@ check("VBAT-CURVE: the measured discharge of 2026-11-25 reads in proportion to t
 # history once, 5 min after the unplug, and never again (under VBAT_KNEE the
 # cell's own fall of 40-100 mV a minute is no jump: read as one, the time
 # left was gone in the last 5 min); the time left is known from 15 min on
-# to the end, within 25 % of what was left from 1 h to 200 min in (35 %
+# to the cutoff's sleep (above: its 2.93 V row the last the board runs, no
+# time left on the 2.83 V one), within 25 % of what was left from 1 h to 200 min in (35 %
 # from 30 min, where the surface charge still flattens the fit) and to
 # 220 min, and from there to 3.00 V never more than 2.5 min over it. With one straight row
 # under 10 % (3.38 -> 3.00 V) it stuck at ~18 min while 17 -> 4 were left:
 # the knots at 5 and 2 % (3.30, 3.21 V) are the time line there
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vfl_rows = json.load(f)["rows"]
+# The same day through what the board runs: each row's V read by the ADC
+# (_VbAdc, held to the next row), _vbat, vbat_tick and the running cutoff
+# (_vbat_cut: the real close over an empty track, the status line, the
+# sleep), a tick a second (the cutoff's second measurement is VBAT_CUT_GAP
+# s after a low one): asleep at the first reading under VBAT_CUTOFF held
+# for VBAT_AGAIN measurements, 2.93 V at 17:58Z (3.00 V, VBAT_OCV's 0 %, is
+# not under it), before the 2.83 V the brownout loop followed; the time
+# left known to the last minute. At the board's noise (6.5 mV sigma a
+# measurement, 2026-11-25) it may be the 3.00 V row, never one before it,
+# never the 2.83 V one. The time-left checks below end where it slept
+import random as _vfl_random
+_vfl_s = [int(r_[0][9:11]) * 3600 + int(r_[0][11:13]) * 60 + int(r_[0][13:15])
+          for r_ in _vfl_rows]
+
+
+def _vfl_replay(rnd=None):
+    """The rows a tick a second, rnd a random.Random for the noise. -> (the
+    second of the day asleep at or None, the diag lines, the sleeps' ms,
+    [(second, V, low count)] of each measurement, the time left at the last
+    tick before the sleep)."""
+    ev_ = []
+    _deepsleeps[:] = []
+    _vb_reset()
+    gl._vb_low[0] = 0
+    if hasattr(gl, "_vb_kept"):
+        gl._vb_kept[:] = [0, None]
+        gl._vb_chg[0] = None
+    gl.log_reset()
+    meas_, left_ = [], None
+    t0_ = _clock[0] + 1000 - _vfl_s[0] * 1000
+    try:
+        for i_, r_ in enumerate(_vfl_rows):
+            end_ = _vfl_s[i_ + 1] if i_ + 1 < len(_vfl_rows) else _vfl_s[i_] + 60
+            for s_ in range(_vfl_s[i_], end_):
+                v_ = r_[1] + (rnd.gauss(0, 0.0065) if rnd else 0)
+                _VbAdc.uv = [int(v_ / gl.VBAT_DIV * 1e6 + 0.5)] * 32
+                _clock[0] = t0_ + s_ * 1000
+                at_ = gl._vb[2]
+                try:
+                    gl.vbat_tick(_clock[0])
+                except SystemExit:
+                    return s_, ev_, list(_deepsleeps), meas_, left_
+                if gl._vb[2] != at_:
+                    meas_.append((s_, gl._vb[0], gl._vb_low[0]))
+                left_ = gl._vbat_left()
+    finally:
+        _vb_reset()
+        gl._vb_low[0] = 0
+        gl.log_reset()
+    return None, ev_, list(_deepsleeps), meas_, left_
+
+
+_vfl_cs = (gl._diag_write, gl.wifi_stop, getattr(_vb_m, "ADC", None), RTC.mem)
+_vfl_cut = {}
+try:
+    _vb_m.ADC = _VbAdc
+    gl._diag_write = lambda ln: _vfl_cut.setdefault("ev", []).append(ln)
+    gl.wifi_stop = lambda: None
+    _vfl_cut["clean"] = _vfl_replay()
+    _vfl_cut["clean_ev"] = _vfl_cut.pop("ev", [])
+    _vfl_cut["noisy"] = []
+    for k_ in range(8):
+        _vfl_cut["noisy"].append(_vfl_replay(_vfl_random.Random(1128 + k_)))
+except Exception as e_:
+    _vfl_cut["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    gl._diag_write, gl.wifi_stop, _a, RTC.mem = _vfl_cs
+    if _a is None:
+        if hasattr(_vb_m, "ADC"):
+            del _vb_m.ADC
+    else:
+        _vb_m.ADC = _a
+    _deepsleeps[:] = []
+_vfl_row = dict((r_[1], s_) for s_, r_ in reversed(list(zip(_vfl_s, _vfl_rows))))
+_vfl_c = _vfl_cut.get("clean") or (None, [], [], [], None)
+_vfl_low1 = [m_ for m_ in _vfl_c[3] if m_[2]]   # (the second: asleep in its tick)
+_vfl_ev = [ln_.split(" ", 1)[0] for ln_ in _vfl_cut.get("clean_ev", [])
+           if not ln_.startswith("battery ") or ln_.startswith("battery empty")]
+                                         # (the time left's own lines left out)
+check("VBAT-FULL: through the ADC, vbat_tick and the running cutoff the board "
+      "sleeps VBAT_CUT_GAP s after its first measurement under VBAT_CUTOFF (2.93 "
+      "V at 17:58Z: 3.00 V is not under it), the 2.83 V row never read: the "
+      "status line, one diag line, VBAT_WAKE; the time left known at the end; "
+      "at 6.5 mV of noise at the 3.00 or 2.93 V row, never before",
+      "bug" not in _vfl_cut and gl.VBAT_CUTOFF == gl.VBAT_OCV[-1] == 3.0
+      and _vfl_c[0] is not None
+      and len(_vfl_low1) == 1 and _vfl_low1[0][1] == 2.93
+      and _vfl_row[2.93] <= _vfl_low1[0][0] < _vfl_row[2.93] + 30
+      and _vfl_c[0] == _vfl_low1[0][0] + gl.VBAT_CUT_GAP < _vfl_row[2.83]
+      and _vfl_ev == ["up", "battery"]
+      and _vfl_cut["clean_ev"][-1] == "battery empty 2.93 V, sleeping"
+      and _vfl_c[2] == [gl.VBAT_WAKE * 1000]
+      and _vfl_c[4] is not None and _vfl_c[4] <= 5 * 60
+      and all(n_[0] is not None and _vfl_row[3.0] <= n_[0] < _vfl_row[2.83]
+              and n_[2] == [gl.VBAT_WAKE * 1000] for n_ in _vfl_cut["noisy"]),
+      repr(_vfl_cut.get("bug") or (_vfl_c[0], _vfl_low1, _vfl_cut.get("clean_ev"), _vfl_c[2],
+                                   _vfl_c[4], _vfl_row.get(2.93),
+                                   [n_[0] for n_ in _vfl_cut["noisy"]])))
+_vfl_sleep = _vfl_c[0]
 _vfl_saved = (gl.uptime_s, gl._vbat_now)
 _vfl_up = [0]
 gl.uptime_s = lambda now=None: _vfl_up[0]
 _vfl_dev, _vfl_resets, _vfl_known, _vfl_err, _vfl_over = [], [], [], [], []
+_vfl_ran = []                            # the rows' V up to the cutoff's sleep
 try:
     _vb_reset()
     for r_ in _vfl_rows:
         s_ = int(r_[0][9:11]) * 3600 + int(r_[0][11:13]) * 60 + int(r_[0][13:15])
+        if _vfl_sleep is not None and s_ >= _vfl_sleep:
+            break                        # (asleep: no time left past it)
+        _vfl_ran.append(r_[1])
         t_ = (s_ - (14 * 3600 + 2 * 60)) / 60.0
         _vfl_up[0] = s_
         gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
@@ -9945,16 +10051,17 @@ finally:
     _vb_reset()
 check("VBAT-FULL: the full discharge of 2026-11-28 reads in proportion to the time "
       "(within 6 points a minute, 100 % at the unplug, 0 % at 3.00 V), one new "
-      "history, at the unplug, the time left known from 15 min on to the end, within "
-      "25 % from 1 h to 220 min (35 % from 30 min), at most 2.5 min over in the last "
-      "15 min",
+      "history, at the unplug, the time left known from 15 min on to the cutoff's "
+      "sleep (its 2.93 V row the last), within 25 % from 1 h to 220 min (35 % from "
+      "30 min), at most 2.5 min over in the last 15 min",
       len(_vfl_rows) == 239 and len(_vfl_dev) >= 230 and max(_vfl_dev) <= 6
+      and _vfl_ran[-1:] == [2.93] and len(_vfl_ran) == 238
       and len(_vfl_resets) == 1 and _vfl_resets[0] <= 6
       and _vfl_known and _vfl_known[0] <= 16 and _vfl_known[-1] >= 235
       and len(_vfl_over) >= 14 and max(_vfl_over)[0] <= 2.5
       and all(e_ <= (0.25 if t_ >= 60 else 0.35) for e_, t_ in _vfl_err),
       repr((len(_vfl_rows), max(_vfl_dev) if _vfl_dev else None, _vfl_resets,
-            _vfl_known[:1], _vfl_known[-1:],
+            _vfl_known[:1], _vfl_known[-1:], _vfl_ran[-2:],
             max(_vfl_err) if _vfl_err else None,
             max(_vfl_over) if _vfl_over else None)))
 
@@ -31990,6 +32097,170 @@ check("VBAT-CUT-EXIT: a close that raised: what it raised and the lines lost in 
       and vx["raise"][1][1] == "battery empty 2.95 V, sleeping, close failed %r, "
       "40 lines lost" % (OSError(5),) and vx["raise"][0],
       repr(vx.get("bug") or vx.get("raise")))
+
+# VBAT-CUT-HELD: the running cutoff end to end, through the real fixes
+# (log_tick), the ADC (_VbAdc at 2.95 V from the cut on), vbat_tick, the real
+# flush and close and the track file on disk (VBAT-CUT mocks the close, the
+# flush and the radio). A drive, then the board put down: a stay still being
+# proven holds its window in RAM (_still_hold), here the drive's last 27 s
+# with the drift, and the cut comes before the stay is proven. The close
+# kept that in RAM for the sleep, lost (`, 62 lines lost`), the trip's end
+# 270 m short; now it goes as HOLD_RELEASE lets it go: away all written, in
+# the file the drive was in, closed (its footer last: it uploads after the
+# charge), no other file (not an empty one); at home the drift within
+# STILL_NEAR of the last fix dropped (`stay drift dropped`), the way in kept
+_vd_ok = hasattr(gl, "_vbat_cut") and hasattr(gl, "_vb_low")
+_vd_saved = (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, getattr(_vc_m, "ADC", None), RTC.mem)
+_vd_dir = tempfile.mkdtemp(prefix="vcut-held-")
+_vd_sec = [12 * 3600]
+_VD_M = 1 / 111195.0                     # degrees per metre (lat)
+vd = {}
+
+
+def _vd_fix(east, north, speed):
+    _clock[0] += 1000
+    _vd_sec[0] += 1
+    s = _vd_sec[0]
+    gl.st.update(valid=True, date="2026-11-28",
+                 time="%02d:%02d:%02d" % (s // 3600 % 24, s // 60 % 60, s % 60),
+                 lat=47.5 + north * _VD_M, lon=19.0 + east * _VD_M / 0.6755,
+                 alt=100.0, pos_at=_clock[0], hdop=1.0, hdop_at=_clock[0],
+                 status="A", quality=1, fixtype=3, speed=speed)
+    gl.log_tick()
+
+
+def _vd_run(home):
+    """150 s at 36 km/h, 20 s of drift at the stop (3.80 V), then the drift on
+    at 2.95 V until the cutoff sleeps; home: on the home WiFi. -> what was
+    before the sleeping tick (the batch, _still_hold, the file's points, the
+    stay active) and after (the slept tick and ms, the batch, the file, the
+    next one on disk, the files, the file's bytes and points, the last
+    diag lines)."""
+    import random as _vd_random
+    _VbAdc.uv = _vc_uv(3.80)
+    _vb_reset()
+    gl._vb_low[:] = [0]
+    gl._vb_kept[:] = [0, None]
+    gl._vb_chg[0] = None
+    gl._rcv.reset()
+    gl.log_reset()
+    gl.wifi_reset()
+    gl.up_reset()
+    gl.wifi.update(state="connected" if home else "offline", home=home)
+    gl.st["settled"] = True
+    diag_clear()
+    for n_ in os.listdir(_vd_dir):
+        os.remove(os.path.join(_vd_dir, n_))
+    _deepsleeps[:] = []
+    rnd_ = _vd_random.Random(1130)
+    for i_ in range(150):
+        _vd_fix(-1500 + i_ * 10, 0, 36.0)
+        gl.vbat_tick(_clock[0])
+    for i_ in range(20):
+        _vd_fix(rnd_.uniform(-3, 3), rnd_.uniform(-3, 3), 1.0)
+        gl.vbat_tick(_clock[0])
+    _VbAdc.uv = _vc_uv(2.95)
+    r_ = {"file": gl.log["file"]}
+    for i_ in range(60):
+        _vd_fix(rnd_.uniform(-3, 3), rnd_.uniform(-3, 3), 1.0)
+        r_["before"] = (list(gl.log["batch"]), gl._still_hold(),
+                        pts_in(r_["file"]) if os.path.exists(r_["file"]) else 0,
+                        gl.log["still"]["active"])
+        try:
+            gl.vbat_tick(_clock[0])
+        except SystemExit:
+            r_["slept"] = (i_, list(_deepsleeps))
+            break
+    f_ = gl.log["file"]
+    r_["after"] = (list(gl.log["batch"]), f_, f_ is not None and os.path.exists(f_))
+    r_["disk"] = sorted(os.listdir(_vd_dir))
+    with builtins.open(r_["file"], "rb") as fh_:
+        r_["raw"] = fh_.read()
+    r_["pts"] = pts_in(r_["file"])
+    r_["diag"] = diag_lines()[-3:]
+    return r_
+
+
+if _vd_ok:
+    try:
+        gl.LOG_DIR = _vd_dir
+        gl.wifi_stop = lambda: None
+        gl.DIAG = 60000
+        _vc_m.ADC = _VbAdc
+        vd["away"] = _vd_run(False)
+        vd["home"] = _vd_run(True)
+    except Exception as e_:
+        vd["bug"] = repr(e_)
+        import traceback
+        traceback.print_exc()
+    finally:
+        gl.LOG_DIR, gl.wifi_stop, gl.DIAG, _a, RTC.mem = _vd_saved
+        if _a is None:
+            if hasattr(_vc_m, "ADC"):
+                del _vc_m.ADC
+        else:
+            _vc_m.ADC = _a
+        _vb_reset()
+        gl._vb_low[:] = [0]
+        gl._rcv.reset()
+        gl.log_reset()
+        gl.wifi_reset()
+        gl.up_reset()
+        diag_clear()
+        _deepsleeps[:] = []
+        shutil.rmtree(_vd_dir, ignore_errors=True)
+
+
+def _vd_split(r):
+    """The batch before the sleeping tick: (held, before the hold, the held
+    ones over STILL_NEAR from the last fix: the way in)."""
+    b_, h_ = (r.get("before") or ([], None))[:2]
+    held_ = [ln_ for ln_ in b_ if h_ is not None and ln_[-17:-1] >= h_]
+    c_ = tuple(float(x_) for x_ in b_[-1].split(",")[:2]) if b_ else None
+    far_ = [ln_ for ln_ in held_ if gl._line_m(c_, ln_) > gl.STILL_NEAR]
+    return held_, len(b_) - len(held_), far_
+
+
+def _vd_common(r):
+    """Asleep with a stay's window held, the drive's file closed and the only
+    one, the next one not on disk, the status line before the cutoff's."""
+    return (r and "slept" in r and r["slept"][1] == [gl.VBAT_WAKE * 1000]
+            and r["before"][3] is False and r["before"][1] is not None
+            and r["disk"] == [os.path.basename(r["file"])]
+            and r["raw"].endswith(gl.FOOTER.encode())
+            and r["after"][0] == [] and r["after"][2] is False
+            and r["diag"][-2].startswith("up ")
+            and r["diag"][-1] == "battery empty 2.95 V, sleeping")
+
+
+_vd_a = _vd_split(vd.get("away") or {})
+_vd_h = _vd_split(vd.get("home") or {})
+check("VBAT-CUT-HELD: the running cutoff through the real fixes, ADC, flush and "
+      "close, away: a stay's window held in RAM (the drive's last seconds and "
+      "the drift) is written as HOLD_RELEASE writes it, in the drive's file, "
+      "closed (the footer last), no other file, no lines lost",
+      _vd_ok and "bug" not in vd and _vd_common(vd["away"])
+      and len(_vd_a[0]) >= 40 and len(_vd_a[2]) >= 20
+      and vd["away"]["pts"] == vd["away"]["before"][2] + _vd_a[1] + len(_vd_a[0])
+      and vd["away"]["pts"] >= 150 + 20,
+      repr(vd.get("bug") or (vd.get("away", {}).get("slept"),
+                             (vd.get("away", {}).get("before") or [None])[1:],
+                             [len(x_) if isinstance(x_, list) else x_ for x_ in _vd_a],
+                             vd.get("away", {}).get("pts"), vd.get("away", {}).get("disk"),
+                             vd.get("away", {}).get("diag"),
+                             vd.get("away", {}).get("raw", b"")[-8:])))
+check("VBAT-CUT-HELD: at home the held drift within STILL_NEAR of the last fix "
+      "is dropped (said), the way in written, the file closed, no lines lost",
+      _vd_ok and "bug" not in vd and _vd_common(vd["home"])
+      and len(_vd_h[2]) >= 20 and len(_vd_h[0]) > len(_vd_h[2])
+      and vd["home"]["pts"] == vd["home"]["before"][2] + _vd_h[1] + len(_vd_h[2])
+      and vd["home"]["diag"][0] == "stay drift dropped %d lines at home"
+      % (len(_vd_h[0]) - len(_vd_h[2])),
+      repr(vd.get("bug") or (vd.get("home", {}).get("slept"),
+                             (vd.get("home", {}).get("before") or [None])[1:],
+                             [len(x_) if isinstance(x_, list) else x_ for x_ in _vd_h],
+                             vd.get("home", {}).get("pts"), vd.get("home", {}).get("disk"),
+                             vd.get("home", {}).get("diag"))))
 
 # VBAT-WAKE: the cutoff's wake. run() did the receiver's, the track's, the
 # WiFi's and the upload's resets (the backlog counted, the TLS context, a

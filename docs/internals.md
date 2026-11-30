@@ -301,8 +301,10 @@ tell a stay from a drive, so the stay filter works on positions.
   home still, what lies within 50 m of it is dropped instead: drift indoors
   after a boot went up as a 57 m trip), or after no usable fix for as long (a receiver that
   keeps a fix indoors at 30–100 m kept it in RAM for hours, and a reboot
-  dropped it): the end of a trip into a garage or a house no longer waits
-  in RAM only. A window that spread out on its own (its centroid over 75 m
+  dropped it), or at once at the battery cutoff's sleep (the run ends
+  there, no stay proves it: the close kept it for the sleep, a drive's
+  last window with it): the end of a trip into a garage or a house no
+  longer waits in RAM only. A window that spread out on its own (its centroid over 75 m
   from both its first and its last fix: an out-and-back turn at driving or
   cycling speed) proves no stay, so a U-turn no longer drops part of the
   trip; nor one whose last two fixes are over 150 m from its centroid (a
