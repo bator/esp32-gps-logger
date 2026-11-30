@@ -177,6 +177,14 @@ VBAT_RESUME = 0.5                        # V over the cutoff a wake from its
                                          # is 180 mV, the charge a few % in
                                          # minutes). A power-on boot (the reset
                                          # button too) needs only the cutoff
+VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
+                                         # cell on USB at rest read 4.06-4.07 V
+                                         # after the charge (2026-11-28; 4.08 V
+                                         # on the battery), so a cutoff of 3.6
+                                         # V + 0.5 would sleep on full. Held
+                                         # here, not by a lower VBAT_CUT_RANGE,
+                                         # whatever VBAT_RESUME is: 60 mV under
+                                         # 4.06, 9 of the board's noise sigma
 VBAT_WAKE = 600                          # s the board sleeps between checks
 VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
@@ -8224,16 +8232,19 @@ def _vbat_boot():
     VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart, all on the battery
     (spread up to VBAT_SWING: never USB without one) and under VBAT_CUTOFF,
     sleep again (_vbat_sleep). After the cutoff's own sleep (cause
-    DEEPSLEEP) the line is VBAT_CUTOFF + VBAT_RESUME and nothing is
-    written; a power-on boot under the cutoff writes one diag line. One
-    measurement over it, or none (no ADC, a failed read), boots."""
+    DEEPSLEEP) the line is VBAT_CUTOFF + VBAT_RESUME, at most
+    VBAT_RESUME_MAX (under a full cell at rest), and nothing is written; a
+    power-on boot under the cutoff writes one diag line. One measurement
+    over it, or none (no ADC, a failed read), boots."""
     if not VBAT_CUTOFF:
         return
     try:
         woke = machine.reset_cause() == machine.DEEPSLEEP_RESET
     except Exception:
         woke = False
-    lim = VBAT_CUTOFF + (VBAT_RESUME if woke else 0)
+    lim = VBAT_CUTOFF
+    if woke:
+        lim = min(lim + VBAT_RESUME, VBAT_RESUME_MAX)
     v = None
     for i in range(VBAT_AGAIN):
         if i:

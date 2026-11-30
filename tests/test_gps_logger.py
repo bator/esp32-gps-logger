@@ -31299,7 +31299,8 @@ shutil.rmtree(_rv_td, ignore_errors=True)
 # on the battery (spread up to VBAT_SWING) under VBAT_CUTOFF: the track flushed
 # and closed, one diag line, Vext off (held), deep sleep VBAT_WAKE s. At boot
 # the same before any write but one diag line; a wake from that sleep still
-# under VBAT_CUTOFF + VBAT_RESUME sleeps again writing nothing. One stray low
+# under VBAT_CUTOFF + VBAT_RESUME (at most VBAT_RESUME_MAX, under a full cell
+# at rest) sleeps again writing nothing. One stray low
 # measurement, USB (the swing without a battery, the charger's lift with one)
 # and VBAT_CUTOFF=0 never sleep. .env VBAT_CUTOFF: 0 or VBAT_CUT_RANGE.
 _vc_ok = all(hasattr(gl, n_) for n_ in ("_vbat_boot", "_vbat_env", "VBAT_CUTOFF"))
@@ -31414,6 +31415,14 @@ if _vc_ok:
         vc["b_stray"] = _vc_boot(1, [_vc_uv(2.95), _vc_uv(3.40)])
         vc["b_usb"] = _vc_boot(1, [_vc_uv(2.9, True)])
         vc["b_usb_wake"] = _vc_boot(4, [_vc_uv(3.2, True)])
+        # a wake at the highest .env cutoff: its line stops under a full cell
+        # (4.06-4.07 V on USB at rest, 4.08 V on the battery) and boots; under
+        # the line it still sleeps
+        gl.VBAT_CUTOFF = gl.VBAT_CUT_RANGE[1]
+        vc["b_full"] = [_vc_boot(4, [_vc_uv(v_)]) for v_ in (4.06, 4.07, 4.08)]
+        vc["b_full_pwr"] = _vc_boot(1, [_vc_uv(4.06)])
+        vc["b_full_low"] = _vc_boot(4, [_vc_uv(3.95)])
+        gl.VBAT_CUTOFF = 3.0
         del _vc_m.ADC
         vc["b_noadc"] = _vc_boot(1, [_vc_uv(2.95)])
         _vc_m.ADC = _VbAdc
@@ -31507,6 +31516,31 @@ check("VBAT-CUT: at boot, a power-on under the cutoff writes one line and sleeps
       and vc["b_wake_ok"] is False and vc["b_stray"] is False,
       repr(vc.get("bug") or [vc.get(k) for k in ("b_pwr", "b_pwr_ok", "b_wake",
                                                  "b_wake_ok", "b_stray")]))
+check("VBAT-CUT: a wake from the cutoff's sleep at the highest .env cutoff "
+      "(VBAT_CUT_RANGE's 3.6 V) boots at a steady 4.06, 4.07 and 4.08 V (a full "
+      "cell at rest on USB, on the battery): its line stops at VBAT_RESUME_MAX; "
+      "under that it sleeps again",
+      _vc_ok and "bug" not in vc and vc["b_full"] == [False, False, False]
+      and vc["b_full_pwr"] is False and vc["b_full_low"] is True,
+      repr(vc.get("bug") or [vc.get(k) for k in ("b_full", "b_full_pwr", "b_full_low")]))
+# the line's constants: the default cutoff's wake line not clipped; every .env
+# cutoff's line over the cutoff; VBAT_RESUME_MAX at least 3 of the board's
+# 6.5 mV noise sigma under the least a full cell read at rest on USB
+# (tests/vbat_charge_2026-11-28.json, before the charger started again)
+_vc_rest = []
+for r_ in _vh_rows:
+    if r_[1] > 4.1:
+        break
+    _vc_rest.append(r_[1])
+_vc_max = getattr(gl, "VBAT_RESUME_MAX", None)
+check("VBAT-CUT: VBAT_RESUME_MAX: over VBAT_OCV's 0 % + VBAT_RESUME and "
+      "VBAT_CUT_RANGE's top, 20 mV or more under a full cell at rest on USB "
+      "(4.06 V, 2026-11-28)",
+      _vc_max is not None and len(_vc_rest) == 33 and min(_vc_rest) == 4.06
+      and gl.VBAT_OCV[-1] + gl.VBAT_RESUME <= _vc_max
+      and gl.VBAT_CUT_RANGE[1] < _vc_max <= min(_vc_rest) - 0.02,
+      repr((_vc_max, len(_vc_rest), _vc_rest and min(_vc_rest), gl.VBAT_OCV[-1],
+            gl.VBAT_RESUME, gl.VBAT_CUT_RANGE)))
 check("VBAT-CUT: run(): a wake still low sleeps before any write (no diag line, no "
       "track write, no .env refusal); a power-on low writes only the battery line; "
       "the import's Vext releases the hold",
