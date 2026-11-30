@@ -39,10 +39,10 @@ def _boot_fail_get():
             return 0
 
 def _boot_fail_set(n):
-    """-> whether the count was stored (in RTC memory the lines after
-    its own kept: gps_logger's)."""
+    """-> whether the count was stored (RTC memory: the rest to a NUL
+    kept, gps_logger's)."""
     try:
-        m = RTC().memory().split(b"\n", 1)
+        m = RTC().memory().split(b"\x00", 1)[0].split(b"\n", 1)
         RTC().memory(b"\n".join([b"%d" % n] + m[1:]))
         return True
     except Exception:

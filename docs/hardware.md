@@ -47,7 +47,7 @@ firmware R6.0.0.0Build3700.
   standing costs next to nothing). The speed is on the status page and in
   `status.json`. It never scrolls. Before the battery cutoff's sleep (while it runs, or at a
   power-on boot under the cutoff) the whole panel is an empty battery, a red outline with `0%`, running at
-  full light for 3 s (`VBAT_SIGN`), at a power-on boot for 1 s at `TFT_LIGHT` (`VBAT_SIGN_BOOT`), then dark. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
+  full light for 3 s (`VBAT_SIGN`), at a power-on boot for 1 s at 30 % (`VBAT_SIGN_BOOT`: `TFT_LIGHT`'s default, `.env` not read yet), then dark. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
   per cent (default 30) by day, dark once a stay has lasted `TFT_IDLE` seconds (default 300:
   the board has not moved, so nobody looks at it; on the home network with no usable fix
   for 30 s, say on a desk indoors, counts as a stay too), and dim again when it moves. It

@@ -3,6 +3,7 @@
 from __future__ import print_function
 
 import array
+import binascii
 import atexit
 import builtins
 import calendar
@@ -186,6 +187,7 @@ _freqs = [240000000]
 
 _pin_levels = []
 _pin_modes = []                                 # (pin, mode) of each Pin(n, mode)
+_pin_holds = []                                 # (pin, value, hold) given hold=
 
 
 class Pin(object):
@@ -203,6 +205,8 @@ class Pin(object):
             _pin_modes.append((n, a[0]))
         if "value" in k:
             _pin_levels.append((n, k["value"], _clock[0]))
+        if "hold" in k:
+            _pin_holds.append((n, k.get("value"), k["hold"]))
 
     def value(self, v=None):
         if v is None:
@@ -9548,7 +9552,8 @@ check("FIX-DIM: after a no-fix GSA round a valid RMC keeps 3D/2D; RMC V waits",
 # battery (measured on USB: 3.01-4.29 V in 32 reads) is "none, on USB"; no ADC
 # is None, and the diag line stays as it was. Cached for 30 s; one stray
 # measurement does not turn the verdict, the second in a row does; a failed
-# read is counted, one diag line a kind, the ADC made again; a MemoryError and
+# read is counted, one diag line a kind, the ADC made again, the values before
+# kept for one as for a stray one (one read the battery gone); a MemoryError and
 # a bug go on.
 import inspect as _vb_insp
 
@@ -9656,7 +9661,8 @@ _vb_reset()
 check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell's curve "
       "under load, the full discharge of 2026-11-28, 0 % at 3.00 V); cached 30 s; the charger's swing 'none, on USB'; "
       "one stray measurement kept out, the second turns it; a failed read counted, one "
-      "diag line, the ADC made again; MemoryError and bugs go on; no ADC None, diag line "
+      "diag line, the ADC made again, the values before kept for one (as a stray "
+      "one's), the second none; MemoryError and bugs go on; no ADC None, diag line "
       "unchanged",
       _vb_ctl and _vb_ctl[0][1] == 1
       and vb_made == (gl.HELTEC_VBAT, _VbAdc.ATTN_2_5DB)
@@ -9673,7 +9679,7 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell'
       and vb_swing[1] > gl.VBAT_SWING and vb_swing_bat == "none, on USB"
       and vb_hy[0] == (3.95, 0.01) and vb_hy[1] == vb_swing and vb_hy[2] == vb_swing
       and vb_hy[3] == (3.95, 0.01)
-      and vb_e == [(None, None), (None, None), (3.95, 0.01)] and vb_errs == 2 and vb_remade == 2
+      and vb_e == [(3.95, 0.01), (None, None), (3.95, 0.01)] and vb_errs == 2 and vb_remade == 2
       and len([ln for ln in vb_said_e if ln.startswith("bug vbat OSError")]) == 1
       and vb_raised == ["MemoryError", "TypeError"]
       and vb_none == (None, None) and gl._battery(*vb_none) is None
@@ -13789,7 +13795,10 @@ check("L-5c: ... the last fix 5.5 min before the home WiFi: the stay ends, "
 # (wifi_reset, wifi_start with a home network: it loads the positions), and
 # a stay proven away that flips home with the WiFi learns there too
 # (_still_active: a usable fix near the anchor), as a board does whose home
-# stays all begin before the home WiFi is up
+# stays all begin before the home WiFi is up. The border is HOME_POS_NEAR
+# (50 m in a home, 100 m out none), and a position counts only for the home
+# network it was learned on: a second home 5.5 km from the one learned, its
+# own never learned (a garage, no fix indoors), ended every stay there
 _l5d_saved = (gl.HOME_HEARTBEAT, gl.home_in_range,
               getattr(gl, "HOME_POS_FILE", None), gl._wifi_make, gl.CPU_MHZ,
               gl.CPU_MHZ_UPLOAD, gl.DEVICE_ID, gl.HOSTNAME)
@@ -13822,14 +13831,17 @@ try:
     gl.HOME_HEARTBEAT = 3600000
     gl.HOME_POS_FILE = _l5d_hp
     gl._wifi_make = lambda: None         # (wifi_start: no radio)
-    for kind in ("learned", "new board", "door", "late"):
+    for kind in ("learned", "new board", "door", "late", "near", "out",
+                 "other home"):
         r = _l5d[kind] = {}
+        door = kind in ("door", "near", "out", "other home")
         if kind == "late":               # (its fixes' seconds given back
             _l5d_sec = rv_sec[0]         # after: the times stay in a day)
         if os.path.exists(_l5d_hp):
             os.remove(_l5d_hp)
         sv_reset(home=kind == "learned")
         gl.wifi["sleep_home"] = False
+        gl.wifi["ssid"] = "h"            # (the home network up: wifi_start's)
         if kind in ("learned", "late"):
             # a home stay with fixes, on the home link: its place learned;
             # late: proven away (the WiFi down), the home link up after it,
@@ -13842,8 +13854,11 @@ try:
             r["home"] = r["home"] and gl.log["still"]["home"]
             if os.path.exists(_l5d_hp):
                 with open(_l5d_hp) as f:
-                    r["file"] = [tuple(float(v) for v in x.split())
-                                 for x in f.read().splitlines()]
+                    r["file"] = [(float(f_[0]), float(f_[1]),
+                                  binascii.unhexlify(f_[2]).decode()
+                                  if len(f_) > 2 else None)
+                                 for f_ in (x.split() for x in
+                                            f.read().splitlines())]
             gl.wifi_reset()              # the reboot, as run() does it
             gl.wifi_start({"SSID": "h", "WPA2": "pw", "SSID_HOME": "1"})
             r["loaded"] = gl.wifi.get("home_pos") == r.get("file")
@@ -13851,12 +13866,15 @@ try:
             for i in range(1, 221):      # out 2.2 km, the WiFi gone
                 sv_fix(i * 10.0, 0, 10.0)
             r["left"] = not sv_active()
-        elif kind == "door":
-            gl.wifi["home_pos"] = [(47.5, 19.0)]
-        east = 0 if kind == "door" else 2200
+        elif kind == "other home":       # (another home network's place)
+            gl.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h2")]
+        elif door:
+            gl.wifi["home_pos"] = [(47.5, 19.0, "h")]
+        east = {"door": 0, "other home": 0, "near": gl.HOME_POS_NEAR - 50,
+                "out": gl.HOME_POS_NEAR + 100}.get(kind, 2200)
         r["away"] = _l5d_stay(east, 13) and not gl.log["still"]["home"]
         gl.st["valid"] = False
-        for _ in range(60 if kind == "door" else 120):
+        for _ in range(60 if door else 120):
             hb_fix(0, 0, nofix=True, speed=0.0)
         gl.wifi.update(state="connected", home=True)
         gl.home_in_range = lambda fx=None: True
@@ -13868,7 +13886,7 @@ try:
         r["flip"] = (sv_active(), st["home"], st.get("door"))
         r["far"] = _l5d_far() - n0
         r["beats"] = len([l for l in sv_lines() if l.split(",")[2] == ""]) - b0
-        if kind == "door":
+        if door:
             continue
         _l5d_stay(0, 14, 300, False)     # fixes at home
         m = _l5d_anchor_m()
@@ -13897,8 +13915,8 @@ _r = _l5d["learned"]
 check("L-5d: a home stay on the home link learns its place (HOME_POS_FILE, "
       "read back by the reboot's wifi_start)",
       _r.get("home") and len(_r.get("file") or ()) == 1
-      and gl._dist(47.5, 19.0, *_r["file"][0]) < 20 and _r.get("loaded"),
-      _r)
+      and gl._dist(47.5, 19.0, *_r["file"][0][:2]) < 20
+      and _r["file"][0][2] == "h" and _r.get("loaded"), _r)
 check("L-5d: an away stay 2.2 km from it, its fix lost 2 min before the "
       "home WiFi: it ends, no anchor point out there in 2 h",
       _r.get("left") and _r.get("away")
@@ -13912,7 +13930,7 @@ check("L-5d: a stay proven away at home, the home WiFi up after it: the flip "
       "home learns the place at a usable fix near the anchor (_still_active), "
       "read back by the reboot's wifi_start; the away stay 2.2 km out then ends",
       _r.get("home") and _r.get("unlearned") and len(_r.get("file") or ()) == 1
-      and gl._dist(47.5, 19.0, *_r["file"][0]) < 20 and _r.get("loaded")
+      and gl._dist(47.5, 19.0, *_r["file"][0][:2]) < 20 and _r.get("loaded")
       and _r.get("left") and _r.get("away")
       and (_r.get("flip") or ())[:2] == (False, False) and _r.get("far") == 0, _r)
 _r = _l5d["new board"]
@@ -13926,6 +13944,104 @@ check("L-5d: the door within HOME_POS_NEAR of a learned home: a home stay, "
       "confirmed, an anchor point an hour without a fix (L-5c)",
       _r.get("away") and _r.get("flip") == (True, True, False)
       and _r.get("beats") == 2 and _r.get("far") == 0, _r)
+check("L-5d: the border is HOME_POS_NEAR: 50 m within it the door flips "
+      "confirmed, anchor points an hour; 100 m out of it the stay ends, none",
+      _l5d["near"].get("away") and _l5d["near"].get("flip") == (True, True, False)
+      and _l5d["near"].get("beats") == 2 and _l5d["out"].get("away")
+      and (_l5d["out"].get("flip") or ())[:2] == (False, False)
+      and _l5d["out"].get("beats") == 0,
+      [_l5d["near"], _l5d["out"]])
+_r = _l5d["other home"]
+check("L-5d: a position counts only for the home network it was learned on: "
+      "at a second home 5.5 km from the one learned (another SSID), its own "
+      "never learned, the door flips unconfirmed, anchor points an hour (it "
+      "ended: 'home without a fix, 5500 m from home')",
+      _r.get("away") and _r.get("flip") == (True, True, True)
+      and _r.get("beats") == 2 and _r.get("far") == 0, _r)
+
+# HOME-POS-BOOK: the learned home positions' book-keeping. Each is kept with
+# the home network it was learned on; one within HOME_POS_NEAR of a known one
+# of its network is that one (none added), first again; a new one first, the
+# oldest past HOME_POS_MAX dropped. The order is the file's too: kept in RAM
+# only, a reboot read the order they were first learned in back, and one new
+# place then dropped the home in use every night (the door flip without a
+# fix gone there until a fixed home stay learned it again). The load reads
+# HOME_POS_MAX at most
+_hb_saved = (gl.HOME_POS_FILE, gl._home_pos_save, list(gl.wifi.get("home_pos") or []),
+             gl.wifi.get("ssid"), gl.free)
+_hb = {}
+_hb_dir = tempfile.mkdtemp(prefix="gpxlog-hpbook-")
+
+
+def _hb_learn(north, ssid="h", east=0.0):
+    gl.wifi["ssid"] = ssid
+    gl._home_pos_learn({"anchor": (47.5 + north * M_LAT, 19.0 + east * M_LON),
+                        "hp": False})
+
+
+def _hb_file():
+    with open(gl.HOME_POS_FILE) as f:
+        return [(round((float(a_) - 47.5) / M_LAT), binascii.unhexlify(c_).decode())
+                for a_, b_, c_ in (x.split() for x in f.read().splitlines())]
+
+
+try:
+    gl.HOME_POS_FILE = os.path.join(_hb_dir, "home_pos")
+    gl.free = lambda: None
+    gl.wifi["home_pos"] = []
+    gl._home_pos_ro[0] = False
+    _hb_saves = []
+    gl._home_pos_save = lambda: (_hb_saves.append(1), _hb_saved[1]())
+    for i_ in range(5):                  # 5 places 1 km apart
+        _hb_learn(1000 * i_)
+    _hb["five"] = (_hb_file(), len(_hb_saves))
+    _hb_learn(2000 + gl.HOME_POS_NEAR - 100)   # the third again, 200 m off
+    _hb["again"] = (_hb_file(), len(_hb_saves))
+    _hb_learn(2000 - 100, east=50)       # ... and again, first already
+    _hb["first"] = (_hb_file(), len(_hb_saves), len(gl.wifi["home_pos"]))
+    _hb_learn(2000, ssid="h2")           # the same place, another network
+    _hb["net"] = (_hb_file(), round(gl._home_pos_m((47.5 + 4000 * M_LAT, 19.0), "h2")),
+                  gl._home_pos_m((47.5 + 2000 * M_LAT, 19.0), "h3"),
+                  round(gl._home_pos_m((47.5 + 3500 * M_LAT, 19.0), "h")))
+    _hb["reboot"] = [(round(a_, 6), round(b_, 6), c_) for a_, b_, c_ in gl.wifi["home_pos"]]
+    gl._home_pos_load()
+    _hb["reboot"] = _hb["reboot"] == [(round(a_, 6), round(b_, 6), c_)
+                                      for a_, b_, c_ in gl.wifi["home_pos"]]
+    with open(gl.HOME_POS_FILE, "w") as f:
+        for i_ in range(6):
+            f.write("%.6f 19.000000 68\n" % (47.5 + i_ * 0.01))
+    gl._home_pos_load()
+    _hb["six"] = [round((p_[0] - 47.5) * 100) for p_ in gl.wifi["home_pos"]]
+except Exception as e_:
+    _hb["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    (gl.HOME_POS_FILE, gl._home_pos_save, gl.wifi["home_pos"], gl.wifi["ssid"],
+     gl.free) = _hb_saved
+    gl._home_pos_ro[0] = False
+    shutil.rmtree(_hb_dir, ignore_errors=True)
+check("HOME-POS-BOOK: 5 home places 1 km apart: the file the newest first, "
+      "HOME_POS_MAX of them, the oldest dropped, one write each",
+      "bug" not in _hb and gl.HOME_POS_MAX == 4
+      and _hb.get("five") == ([(4000, "h"), (3000, "h"), (2000, "h"), (1000, "h")], 5),
+      repr(_hb))
+check("HOME-POS-BOOK: a home stay within HOME_POS_NEAR of a known place is that "
+      "place, first again, the file rewritten in that order (a reboot read the "
+      "old one back); first already, nothing written",
+      "bug" not in _hb
+      and _hb.get("again") == ([(2000, "h"), (4000, "h"), (3000, "h"), (1000, "h")], 6)
+      and _hb.get("first") == ([(2000, "h"), (4000, "h"), (3000, "h"), (1000, "h")], 6, 4),
+      repr(_hb))
+check("HOME-POS-BOOK: the same place on another home network is its own "
+      "position, distances only to its network's; a network none was learned "
+      "on has none (None); a "
+      "reboot reads them back in that order; a file of 6 reads its first 4",
+      "bug" not in _hb
+      and _hb.get("net") == ([(2000, "h2"), (2000, "h"), (4000, "h"), (3000, "h")],
+                             2000, None, 500)
+      and _hb.get("reboot") is True and _hb.get("six") == [0, 1, 2, 3],
+      repr(_hb))
 
 # L-6: a drive whose fix is lost: little stays in RAM, and it is written
 sv_reset()
@@ -16906,6 +17022,7 @@ else:
         ("battery empty 2.91 V at boot, sleeping", "batt"),
         ("battery empty 2.90 V at boot, on USB, not sleeping", "batt"),
         ("battery empty 2.88 -> 2.92 V at boot, charging, not sleeping", "batt"),
+        ("battery empty 2.96 V at boot, charging since 2.88 V, not sleeping", "batt"),
         ("battery empty 2.90 V, on USB, not sleeping", "batt"),
         ("battery empty 2.95 V, charging, not sleeping", "batt"),
         ("battery jump up 188 mV, 3.88 V, samples again, time left held", "bstat"),
@@ -16961,6 +17078,7 @@ else:
         ("web error KeyError('y')", "bug"),
         ("bug upload ValueError('x')", "bug"),
         ("bug tft OSError(5)", "bug"),
+        ("bug tft sign AttributeError(\"no attribute 'empty'\")", "bug"),
         ("bug vbat OSError(116)", "bug"),
         ("bug vbat boot RuntimeError('adc')", "bug"),
         ("bug gps tx OSError(22)", "bug"),
@@ -32121,8 +32239,7 @@ check("VBAT-CUT: run(): a wake still low sleeps before any write (no diag line, 
       and vc["run4"][1] == [2 * _vc_wake]
       and [e for e in vc["run1"][0] if e[0] != "pin"][:2]
       == [("diag", "battery empty 2.95 V at boot, sleeping"), ("sleep",)]
-      and vc["run1"][1] == [_vc_wake]
-      and "Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)" in _vb_insp.getsource(gl),
+      and vc["run1"][1] == [_vc_wake],
       repr(vc.get("bug") or (vc.get("run4"), vc.get("run1"))))
 check("VBAT-CUT: .env VBAT_CUTOFF: 0 off, VBAT_CUT_RANGE taken, the rest refused "
       "(the default kept, said by key only); before the boot check refusals wait",
@@ -32665,20 +32782,29 @@ check("VBAT-WAKE: run(): a wake that boots turns Vext on, then reads .env, "
       repr(vw.get("bug") or vw.get("run_up")))
 _vw_imp = {}
 _vw_tx = {}
+_vw_hold = {}
 if _vw_ok:
     for c_ in (4, 1):
         _reset_cause[0] = c_
         _pin_levels[:] = []
         _pin_modes[:] = []
+        _pin_holds[:] = []
         try:
             gl = _reload_logger()
         finally:
             _reset_cause[0] = 1
         _vw_imp[c_] = [lv[1] for lv in _pin_levels if lv[0] == gl.HELTEC_VEXT]
         _vw_tx[c_] = [m_ for n_, m_ in _pin_modes if n_ == gl._rcv.GPS_TX]
-check("VBAT-WAKE: the import keeps Vext off on a wake from deep sleep (the hold "
-      "released at 0), on at a power-on",
-      _vw_imp.get(4) == [0] and _vw_imp.get(1) == [1], repr(_vw_imp))
+        _vw_hold[c_] = [h_[1:] for h_ in _pin_holds if h_[0] == gl.HELTEC_VEXT]
+    _pin_holds[:] = []
+    gl._vext_on()                        # (run()'s, once _vbat_boot let it boot)
+    _vw_hold["on"] = [h_[1:] for h_ in _pin_holds if h_[0] == gl.HELTEC_VEXT]
+check("VBAT-WAKE: the import keeps Vext off on a wake from deep sleep, on at a "
+      "power-on, the cutoff sleep's hold released both ways (hold=False); "
+      "run()'s _vext_on releases it too",
+      _vw_imp.get(4) == [0] and _vw_imp.get(1) == [1]
+      and _vw_hold.get(4) == [(0, False)] and _vw_hold.get(1) == [(1, False)]
+      and _vw_hold.get("on") == [(1, False)], repr((_vw_imp, _vw_hold)))
 _vw_ui = [[e for e in (vw.get(k_) or [[]])[0]
            if e in (("vext", 0), ("vext", 1)) or e[0] == "uart_init"]
           for k_ in ("run_up", "run_low", "run_pwr")]
@@ -33198,6 +33324,176 @@ check("VBAT-USB: run(): a power-on low on a USB host starts, its line after .env
                         "diag_boot"]
       and not [e for e in vu["run"] if e[0] == "sleep"],
       repr(vu.get("bug") or vu.get("run")))
+
+# VBAT-REVIEW: what the review of the cutoff found.
+# - A reset while the running cutoff waited on a charging start (an OTA
+#   install, a memory reboot, a crash, the watchdog: no power-on, no wake)
+#   lost it (RAM): the boot's two measurements on a steady charge rise no
+#   VBAT_BOOT_RISE, so it slept on the charger, the first wake's line the full
+#   resume. The start goes into RTC memory (_diag_boot, taken off once the
+#   charge is proven), and such a reset starts while the cell is over it; a
+#   power-on (a brownout too) does not trust it.
+# - The "not sleeping" line came again on each turn of its reason: between
+#   "charging" and "on USB" at the charging start + 30 mV (10 mV steps, 6.5
+#   mV of noise) a line every 5 s. Once a run of low measurements now.
+# - _vb_say's kept lines were flushed at the cutoff's sleep only: a memory
+#   reboot or an OTA install in their gap lost them. _diag_final flushes.
+# - One failed ADC read was "battery none": the history, the time left and
+#   the charger's hold gone. One keeps the measurement before (a stray one's
+#   rule); two in a row are none, said so ("read failed").
+# - A sign that raised said nothing: printed, a diag line a kind.
+_vr_ok = all(hasattr(gl, n_) for n_ in ("_vb_chg_rtc", "_vb_rtc_chg", "_vb_restart"))
+_vr_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF,
+             getattr(gl, "_USB_SOF", None), gl._tft, gl.flush, RTC.mem, _vu_m.deepsleep)
+vr = {}
+
+
+def _vr_diag(ev, part):
+    return [e[1] for e in ev if e[0] == "diag" and part in e[1]]
+
+
+def _vr_run(secs, v_at, fails=(None, 0), host=False):
+    """vbat_tick every s for secs s, the cell at v_at(t) V; from fails[0] s
+    on the ADC raises until fails[1] measurements failed. -> the events."""
+    _vu_ev[:] = []
+    _VuMem.host = host
+    t0, e0 = _clock[0], gl._vb_err[0]
+    for t_ in range(secs + 1):
+        _clock[0] = t0 + t_ * 1000
+        _VbAdc.uv = _vc_uv(v_at(t_))
+        _VbAdc.fail = (OSError(5, "EIO") if fails[0] is not None and t_ >= fails[0]
+                       and gl._vb_err[0] - e0 < fails[1] else None)
+        gl.vbat_tick(_clock[0])
+    _VbAdc.fail = None
+    return list(_vu_ev)
+
+
+try:
+    _vu_m.ADC = _VbAdc
+    _vu_m.mem32 = _VuMem()
+    _vu_m.deepsleep = _vu_ds
+    gl._diag_write = lambda ln: _vu_ev.append(("diag", ln))
+    gl._close_file = lambda fx=None: True
+    gl.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
+    gl.flush = lambda *a, **k: None
+    gl.VBAT_CUTOFF = 3.0
+    gl._USB_SOF = True
+    gl._tft = None
+    # a charging power-on, its boot line: the start into RTC memory
+    vr["pwr"] = _vu_boot(1, [2.88, 2.92], False, b"0")[0]
+    gl._diag_boot()
+    vr["mem"] = RTC.mem
+    _vr_mem = RTC.mem
+    # the resets while it charges: a steady 2.96 V starts, the start kept
+    vr["hard"] = (_vu_boot(2, [2.96], False, _vr_mem), gl._vb_chg[0])
+    vr["wdt"] = (_vu_boot(3, [2.96], False, _vr_mem)[0], gl._vb_chg[0])
+    vr["soft"] = _vu_boot(5, [2.96], False, _vr_mem)[0]
+    # a power-on does not trust it; under the start + 30 mV it sleeps (its
+    # sleep's line over it); over the line it boots, the start kept
+    vr["pwr2"] = _vu_boot(1, [2.96], False, _vr_mem)[0]
+    vr["low"] = (_vu_boot(2, [2.90], False, _vr_mem)[0], RTC.mem[:7])
+    vr["over"] = (_vu_boot(2, [3.02], False, _vr_mem)[0], gl._vb_chg[0])
+    # the charge proven while it runs: taken off RTC memory too; a stale one
+    # a boot did not take is taken off by its boot line
+    gl._vb_chg[0] = 2880
+    RTC.mem = _vr_mem
+    _vb_reset()
+    gl._vb_low[:] = [0]
+    _vr_run(40, lambda t: 3.10)
+    vr["proven"] = (gl._vb_chg[0], RTC.mem)
+    RTC.mem = _vr_mem
+    gl._diag_boot()
+    vr["stale"] = RTC.mem
+    # the reason turning between "charging" and "on USB" every 5 s: one line
+    gl._vb_chg[0] = 2880
+    _vb_reset()
+    gl._vb_low[:] = [0]
+    _vr_ev = _vr_run(120, lambda t: 2.91 if (t // 5) % 2 else 2.92, host=True)
+    vr["flap"] = _vr_diag(_vr_ev, "not sleeping")
+    gl._vb_chg[0] = None
+    # a line _vb_say counted and kept: a deliberate reset's _diag_final says it
+    _vb_reset()
+    _vu_ev[:] = []
+    gl._vb_say("battery knee 3.27 V, a jump down 50 mV kept: the cell's fall", 1000, False)
+    gl._vb_say("battery knee 3.00 V, a jump down 60 mV kept: the cell's fall", 1100, False)
+    gl._diag_final()
+    vr["final"] = _vr_diag(_vu_ev, "battery knee")
+    # a failed read: one keeps the history, the time left; two are none
+    _vb_reset()
+    gl._vb_low[:] = [0]
+    _vr_run(1500, lambda t: 3.90 - t * 0.0001)
+    vr["before"] = (len(gl._vb_hist), gl._vb_left[0] is not None)
+    gl._bugs.clear()
+    _vr_ev = _vr_run(300, lambda t: 3.75 - t * 0.0001, fails=(100, 1))
+    vr["one"] = (len(gl._vb_hist), gl._vb_left[0] is not None,
+                 _vr_diag(_vr_ev, "battery none"), len(_vr_diag(_vr_ev, "bug vbat")))
+    gl._bugs.clear()
+    _vr_ev = _vr_run(300, lambda t: 3.72 - t * 0.0001, fails=(100, 4))
+    vr["two"] = (_vr_diag(_vr_ev, "battery none"), gl._vb_left[0])
+    # a sign that raised: printed and a diag line, asleep all the same
+    gl._bugs.clear()
+    _vr_e = _ft.empty
+    del _ft.empty
+    try:
+        _vr_b = _vu_boot(1, [2.90], False, b"0")
+    finally:
+        _ft.empty = _vr_e
+    vr["sign"] = (_vr_b[0], _vr_diag(_vr_b[1], "bug tft sign"))
+except Exception as e_:
+    vr["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    for n_ in ("ADC", "mem32"):
+        if hasattr(_vu_m, n_):
+            delattr(_vu_m, n_)
+    (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF, _vr_sof, gl._tft,
+     gl.flush, RTC.mem, _vu_m.deepsleep) = _vr_saved
+    if _vr_sof is not None:
+        gl._USB_SOF = _vr_sof
+    _VuMem.host, _VuMem.fail = True, None
+    _VbAdc.fail = None
+    _vb_reset()
+    _reset_cause[0] = 1
+    gl._vb_low[:] = [0]
+    gl._vb_chg[0] = None
+check("VBAT-REVIEW: a charging start is kept in RTC memory through a reset while "
+      "it runs (an OTA install, a crash, the watchdog, a soft reset): a steady "
+      "charge over it starts, said, the start kept; a power-on does not trust "
+      "it, under it + 30 mV it sleeps, over the line it boots with it",
+      _vr_ok and "bug" not in vr
+      and vr["pwr"] == "battery empty 2.88 -> 2.92 V at boot, charging, not sleeping"
+      and vr["mem"] == b"0\nchg 2880"
+      and vr["hard"] == (("battery empty 2.96 V at boot, charging since 2.88 V, "
+                          "not sleeping", []), 2880)
+      and vr["wdt"] == ("battery empty 2.96 V at boot, charging since 2.88 V, "
+                        "not sleeping", 2880)
+      and vr["soft"] == vr["wdt"][0] and vr["pwr2"] == "slept"
+      and vr["low"] == ("slept", b"0\nvbat ") and vr["over"] == (None, 2880),
+      repr(vr))
+check("VBAT-REVIEW: the charge proven while it runs takes it off RTC memory; a "
+      "boot line takes off one its boot did not take",
+      _vr_ok and "bug" not in vr and vr["proven"] == (None, b"0")
+      and vr["stale"] == b"0", repr(vr))
+check("VBAT-REVIEW: under the cutoff its reason turning between charging and on "
+      "USB every 5 s: one 'not sleeping' line a run (a line each turn)",
+      _vr_ok and "bug" not in vr
+      and len(vr["flap"]) == 1, repr(vr))
+check("VBAT-REVIEW: a battery line _vb_say counted and kept is said by "
+      "_diag_final (a memory reboot, an OTA install: not only the cutoff's sleep)",
+      _vr_ok and "bug" not in vr and len(vr["final"]) == 2
+      and "3.00 V" in vr["final"][1], repr(vr))
+check("VBAT-REVIEW: one failed ADC read keeps the history and the time left "
+      "(its bug line said); more in a row are none, 'read failed'",
+      _vr_ok and "bug" not in vr and vr["before"][1] and vr["before"][0] > 10
+      and vr["one"][1] and vr["one"][0] >= vr["before"][0] - 1
+      and vr["one"][2] == [] and vr["one"][3] == 1
+      and vr["two"][0] == ["battery none, read failed, samples again"]
+      and vr["two"][1] is None, repr(vr))
+check("VBAT-REVIEW: an empty-battery sign that raised is a diag line (bug tft "
+      "sign), the board asleep all the same",
+      _vr_ok and "bug" not in vr and vr["sign"][0] == "slept"
+      and len(vr["sign"][1]) == 1 and "AttributeError" in vr["sign"][1][0], repr(vr))
 
 _run_ended.append(1)
 _summary()

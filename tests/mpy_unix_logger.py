@@ -604,15 +604,18 @@ check("home_aps file round trip", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
                                           b"\xff" * 6,
                                           b"\xab\xcd\xef\x01\x23\x45"])
 
-# the learned home positions too (/home_pos: "lat lon" lines, float() of
-# the decoded line); garbage, a third field, non-UTF-8 and nan are skipped
+# the learned home positions too (/home_pos: "lat lon ssid" lines, the SSID
+# in hex, none for an empty one; float() of the decoded line); garbage, a
+# fourth field, an odd hex SSID, non-UTF-8 and nan are skipped, and no more
+# than HOME_POS_MAX are read
 gl.HOME_POS_FILE = "/tmp/gps-logger-smoke-pos-%d" % time.ticks_ms()
 gl.free = lambda: None
 try:
-    gl.wifi["home_pos"] = [(47.123456, 19.654321), (-33.5, -70.25)]
+    gl.wifi["home_pos"] = [(47.123456, 19.654321, "home net"), (-33.5, -70.25, "")]
     gl._home_pos_save()
     with open(gl.HOME_POS_FILE, "ab") as f:
-        f.write(b"zz\n1 2 3\n\xff\xfe 1\nnan 19\n10.5 -20.25\n")
+        f.write(b"zz\n1 2 68 4\n1 2 3\n\xff\xfe 1 68\nnan 19 68\n"
+                b"10.5 -20.25 c3a9\n11 12 68\n13 14 68\n")
     gl._home_pos_load()
     hp = gl.wifi["home_pos"]
 finally:
@@ -621,10 +624,11 @@ finally:
         os.remove(gl.HOME_POS_FILE)
     except OSError:
         pass
-check("home_pos file round trip", len(hp) == 3
+check("home_pos file round trip", len(hp) == 4
+      and [a[2] for a in hp] == ["home net", "", "\u00e9", "h"]
       and all(abs(a[0] - b[0]) < 1e-4 and abs(a[1] - b[1]) < 1e-4
               for a, b in zip(hp, [(47.123456, 19.654321), (-33.5, -70.25),
-                                   (10.5, -20.25)])))
+                                   (10.5, -20.25), (11, 12)])))
 
 # 2026-11 review: the real things only this port has. The real gc, the real
 # poll on a real socket, what the passes without a client allocate

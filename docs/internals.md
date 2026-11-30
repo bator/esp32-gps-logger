@@ -280,13 +280,18 @@ tell a stay from a drive, so the stay filter works on positions.
   underground garage), became a home stay at the old place, the hourly
   home anchor stamped it 2 km from home, and the home veto kept it through
   every fix at home. So the stay's anchor must also be within 300 m
-  (`HOME_POS_NEAR`) of a home position; out there it ends (`stay end: home
-  without a fix, N m from home`). A home position is the anchor of a home
-  stay on the home link that fixes proved (the stay began with them, or a
-  usable fix came within 50 m of it); up to 4 are kept, newest first, in
-  `/home_pos` ("lat lon" a line, rewritten only when one is new, never into
-  the flash reserve), so they survive a reboot. With none learned yet (a
-  new board, the file lost) the flip still happens, unconfirmed (`stay
+  (`HOME_POS_NEAR`) of a home position learned on the home network that is
+  up; out there it ends (`stay end: home without a fix, N m from home`). A
+  home position is the anchor of a home stay on the home link that fixes
+  proved (the stay began with them, or a usable fix came within 50 m of
+  it), kept with that network's SSID: another home network's places are no
+  answer (a second home 5.5 km away, never reached with a fix, would end
+  every stay there). Up to 4 are kept, the last proven first, in
+  `/home_pos` ("lat lon ssid" a line, the SSID in hex, rewritten when one
+  is new or the order changed, never into the flash reserve), so they and
+  their order survive a reboot. With none learned on that network yet (a
+  new board, a place never reached with a fix on its network, the file
+  lost) the flip still happens, unconfirmed (`stay
   home: wifi, the fix lost at the door, unconfirmed`): its anchor points
   are written as at the door, but the first usable fix decides. One within
   150 m confirms it; out past 150 m the home veto does not hold, so a stay
@@ -640,5 +645,8 @@ home.
   unpowered receiver. A charging start (a power-on's rise, a wake's
   lift) keeps the running cutoff waiting while the cell stays 30 mV over
   the reading it rose from, until the cell first reads 30 mV over the
-  cutoff. A bug in that check is a `bug vbat boot` line, and the
+  cutoff; that reading is in RTC memory meanwhile (`chg <mV>`), so a
+  reset while it runs (an OTA install, a memory reboot, a crash, the
+  watchdog; not a power-on) starts again while the cell is over it. A bug
+  in that check is a `bug vbat boot` line, and the
   logger starts. See `VBAT_CUTOFF` in [setup](setup.md).

@@ -180,8 +180,8 @@ def fail_get():
             return 0
 
 def _rest():
-    """RTC memory after the count's line (gps_logger's battery cutoff
-    state: its wakes read it), b"" without."""
+    """RTC memory after the count's line, up to a NUL (gps_logger's battery
+    cutoff state, its wakes read it, or its charging start), b"" without."""
     m = machine.RTC().memory().split(b"\x00", 1)[0]
     i = m.find(b"\n")
     return m[i:] if i >= 0 else b""

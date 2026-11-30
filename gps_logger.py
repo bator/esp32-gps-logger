@@ -87,6 +87,13 @@ def _woke():
     except Exception:                    # (a host's machine without them)
         return False
 
+def _cause():
+    """machine.reset_cause(), or None (a host's machine without it)."""
+    try:
+        return machine.reset_cause()
+    except Exception:
+        return None
+
 def _vext_on():
     """The GNSS's rail on, its hold released."""
     Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)
@@ -95,7 +102,8 @@ def _vext_on():
 # but on a wake from that sleep, where run() turns it on once _vbat_boot let
 # the board boot (a low wake slept again with the receiver, its LNA and the
 # TFT on for the whole boot, 144 times a day at the cell's lowest)
-if _woke():
+_WOKE = _woke()                          # (the import's: run() asks again)
+if _WOKE:
     Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=False)
 else:
     _vext_on()
@@ -341,7 +349,7 @@ from gps_receiver import st, _dlon
 # UC6580's RX (through its protection diode, the rail with it) for the whole
 # battery check. An input until run() turns Vext on and gives the pin back
 # to the UART (_gps_tx_back: UART.init sets its pins again, uart_set_pin)
-if _woke():
+if _WOKE:
     Pin(_rcv.GPS_TX, Pin.IN)
 
 def _gps_tx_back():
@@ -414,8 +422,10 @@ HOME_POS_NEAR = 300                      # m: and only with its anchor this
                                          # close to a learned home position
                                          # (2 km out it was kept as home)
 HOME_POS_MAX = 4                         # home positions learned (one per
-                                         # place a home network is at)
-HOME_POS_FILE = "/home_pos"              # learned positions, "lat lon" a line
+                                         # place a home network is at, each
+                                         # with its SSID: another's no answer)
+HOME_POS_FILE = "/home_pos"              # learned positions, "lat lon ssid"
+                                         # a line (the SSID in hex)
 STILL_GAP_STAY = 60000                   # ms: back after a gap out past
                                          # STILL_EXIT, STILL_MIN_FIXES fixes
                                          # within STILL_RADIUS of the first
@@ -862,20 +872,17 @@ def _diag_boot():
     read first). After the battery cutoff's sleep (its state in RTC memory,
     _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V at the
     cut, the wakes still low since (they write nothing) and the last one's
-    V."""
+    V. The charging start _vbat_boot kept goes into RTC memory in its place
+    (_vb_chg_rtc: kept through a reset), one the run before kept off."""
     _diag_prev()
-    try:
-        cause = machine.reset_cause()
-    except Exception:
-        cause = None
+    cause = _cause()
     r = _vb_rtc()
     _diag_write("boot cause %s prev_up %s mhz %d mem %d%s" % (
         cause, "-" if prev_run["up"] is None else prev_run["up"],
         machine.freq() // 1000000, py_heap()[0],
         "" if r is None else " cut %.2f wakes %d%s" % (
             r[1] / 1000, r[2], " last %.2f" % (r[4] / 1000) if r[4] else "")))
-    if r is not None:
-        _vb_rtc_set(None)
+    _vb_chg_rtc()
 
 def _idf_info():
     """(free B, largest free block B) of the ESP-IDF heap, or (None,
@@ -946,7 +953,13 @@ def _diag_final():
     """A status line right before a deliberate reset: the next boot reads
     the run's length and end from it (_diag_prev). The last regular one
     can be up to DIAG older, and an OTA install takes ~1.5 min after it:
-    the page showed the run before an update 1 min 05 s long, it was 2.5."""
+    the page showed the run before an update 1 min 05 s long, it was 2.5.
+    The battery lines _vb_say kept go first (RAM: a memory reboot or an OTA
+    install in their gap lost them, the cutoff's sleep only flushed them)."""
+    try:
+        _vb_flush(uptime_s(), True)
+    except Exception:
+        pass
     try:
         _diag(time.ticks_ms())
     except Exception:
@@ -981,7 +994,7 @@ def _boot_ok():
 def _boot_fail_bump():
     n = 0
     try:
-        for c in machine.RTC().memory():
+        for c in _rtc_mem()[0]:
             if not 48 <= c <= 57:
                 break
             n = n * 10 + c - 48
@@ -1710,170 +1723,162 @@ def _learn_home(w):
         # nothing is learned this time (learn stays cleared)
         gc.collect()
 
-def _home_aps_load():
-    """The hidden home's BSSIDs learned before the reboot: the keep-alive
-    wake and "home in range" know it before it connected once. A missing
-    or damaged file (or a line that is no BSSID) is no error. One that
-    cannot be read (EIO) is not saved over this boot (_home_aps_ro): the
-    next learnt BSSID wrote the part read as the whole list, the mesh's
-    other APs gone for good."""
-    aps = wifi["home_aps"] = []
-    _home_aps_ro[0] = False
-    if not HOME_APS_FILE:
-        return
+def _list_load(path, cap, parse, ro, tag):
+    """Up to cap items of path, one a line (parse: the item, or None, or a
+    ValueError: a line that is none is skipped, as a missing or damaged
+    file is no error; one twice is kept once). A file that cannot be read
+    (EIO) sets ro[0] (_list_save then keeps it this boot) and says so once.
+    The hidden home's BSSIDs and the home positions read so."""
+    out = []
+    ro[0] = False
+    if not path:
+        return out
     try:
-        f = open(HOME_APS_FILE, "rb")
+        f = open(path, "rb")
     except OSError as e:
         if not _enoent(e):
-            _home_aps_unread(e)
-        return
+            _list_unread(ro, tag, e)
+        return out
     try:
-        for _ in range(4 * HOME_AP_MAX):     # bounded, garbage lines too
-            line = f.readline(40)
+        for _ in range(4 * cap):         # bounded, garbage lines too
+            line = f.readline(100)
             if not line:
                 break
             try:
-                b = binascii.unhexlify(line.strip())
+                x = parse(line)
             except ValueError:
-                continue                 # (no BSSID)
-            if len(b) == 6 and b not in aps:
-                aps.append(b)
-                if len(aps) >= HOME_AP_MAX:
+                continue                 # (none: UnicodeError too)
+            if x is not None and x not in out:
+                out.append(x)
+                if len(out) >= cap:
                     break
     except OSError as e:
-        _home_aps_unread(e)
+        _list_unread(ro, tag, e)
     except ValueError:
         pass
     finally:
         f.close()
+    return out
 
-_home_aps_ro = [False]                   # HOME_APS_FILE not read whole: kept
+def _list_unread(ro, tag, e):
+    ro[0] = True
+    _bug_once("bug %s not read %s: kept as it is this boot" % (tag, repr(e)[:50]),
+              (tag + " read", type(e)))
 
-def _home_aps_unread(e):
-    _home_aps_ro[0] = True
-    _bug_once("bug home aps not read %s: kept as it is this boot" % repr(e)[:50],
-              ("home aps read", type(e)))
-
-def _home_aps_save():
-    """HOME_APS_FILE rewritten (a few bytes, only when the list changed);
-    not into the flash reserve the tracks keep (MIN_FREE). Never raises.
+def _list_save(path, items, fmt, ro, tag):
+    """path rewritten with items, fmt(item) the bytes of one's line (a few
+    bytes, only when they changed); not into the flash reserve the tracks
+    keep (MIN_FREE), not over a file not read whole (ro). Never raises.
     Written to a .tmp and renamed over: a write error or a power cut in a
     "wb" over the file left it empty, the hidden home's BSSIDs gone after
     the next boot."""
-    if not HOME_APS_FILE or _home_aps_ro[0]:
+    if not path or ro[0]:
         return
-    tmp = HOME_APS_FILE + ".tmp"
+    tmp = path + ".tmp"
     try:
         room = free()
         if room is not None and room < MIN_FREE:
             return
         f = open(tmp, "wb")
         try:
-            for b in wifi["home_aps"]:
-                f.write(binascii.hexlify(b) + b"\n")
+            for x in items:
+                f.write(fmt(x))
         finally:
             f.close()
-        os.rename(tmp, HOME_APS_FILE)
+        os.rename(tmp, path)
     except (OSError, TypeError, ValueError, MemoryError) as e:
-        print("home aps", repr(e))      # (MemoryError: the format, open())
+        print(tag, repr(e))              # (MemoryError: the format, open())
         _rm(tmp)
         if isinstance(e, OSError):       # (no RAM: no diag line either)
-            _bug_once("bug home aps not saved %s" % repr(e)[:50],
-                      ("home aps", type(e)))
+            _bug_once("bug %s not saved %s" % (tag, repr(e)[:50]),
+                      (tag, type(e)))
 
-def _home_pos_m(a):
-    """Metres from a to the nearest learned home position, or None when
-    none is known (a new board, HOME_POS_FILE lost)."""
+def _home_ap_parse(line):
+    b = binascii.unhexlify(line.strip())
+    return b if len(b) == 6 else None
+
+def _home_aps_load():
+    """The hidden home's BSSIDs learned before the reboot: the keep-alive
+    wake and "home in range" know it before it connected once. One that
+    cannot be read (EIO) is not saved over this boot (_home_aps_ro): the
+    next learnt BSSID wrote the part read as the whole list, the mesh's
+    other APs gone for good."""
+    wifi["home_aps"] = _list_load(HOME_APS_FILE, HOME_AP_MAX, _home_ap_parse,
+                                  _home_aps_ro, "home aps")
+
+_home_aps_ro = [False]                   # HOME_APS_FILE not read whole: kept
+
+def _home_aps_save():
+    """HOME_APS_FILE rewritten (only when the list changed), hex lines."""
+    _list_save(HOME_APS_FILE, wifi["home_aps"],
+               lambda b: binascii.hexlify(b) + b"\n", _home_aps_ro, "home aps")
+
+def _home_pos_m(a, ssid):
+    """Metres from a to the nearest home position learned on the home
+    network ssid, or None when none is known there (a new board, a place
+    never reached with a fix on its network, HOME_POS_FILE lost). Another
+    home network's are no answer: a second home 5.5 km away, its own never
+    learned, ended every stay its fix was lost going in to (5.5 km from
+    the one learned)."""
     m = None
     for p in wifi["home_pos"]:
-        d = _dist(p[0], p[1], a[0], a[1])
-        if m is None or d < m:
-            m = d
+        if p[2] == ssid:
+            d = _dist(p[0], p[1], a[0], a[1])
+            if m is None or d < m:
+                m = d
     return m
 
 def _home_pos_learn(sl):
     """A home stay on the home link whose anchor fixes proved (its start,
-    or a usable fix within STILL_NEAR of it): the anchor is where a home
-    network is, once a stay. One within HOME_POS_NEAR of a known position
-    is that one (first again, nothing written); a new one goes first, the
-    oldest past HOME_POS_MAX dropped, and HOME_POS_FILE is rewritten. What
-    _still_beat's flip without a fix is checked against."""
+    or a usable fix within STILL_NEAR of it): the anchor is where that
+    home network (its SSID) is, once a stay. One of its network within
+    HOME_POS_NEAR of a known position is that one, which goes first; a new
+    one goes first, the oldest past HOME_POS_MAX dropped. HOME_POS_FILE is
+    rewritten when the order changed, so the one first is the one last
+    proven across a reboot too (kept in RAM only, the home in use fell
+    out at a reboot and one new place after it). What _still_beat's flip
+    without a fix is checked against."""
     sl["hp"] = True
     a = sl["anchor"]
+    s = wifi["ssid"] or ""
     hp = wifi["home_pos"]
     for i in range(len(hp)):
         p = hp[i]
-        if _dist(p[0], p[1], a[0], a[1]) <= HOME_POS_NEAR:
-            hp.insert(0, hp.pop(i))
+        if p[2] == s and _dist(p[0], p[1], a[0], a[1]) <= HOME_POS_NEAR:
+            if i:
+                hp.insert(0, hp.pop(i))
+                _home_pos_save()
             return
-    hp.insert(0, (a[0], a[1]))
+    hp.insert(0, (a[0], a[1], s))
     del hp[HOME_POS_MAX:]
     print("stay home position learned")
     _home_pos_save()
 
+def _home_pos_parse(line):
+    """A HOME_POS_FILE line: "lat lon ssid", the SSID in hex (any byte of
+    it; none for an empty one), or None."""
+    x = line.decode().split()
+    if not 2 <= len(x) <= 3:
+        return None
+    p = (float(x[0]), float(x[1]),
+         binascii.unhexlify(x[2].encode()).decode() if len(x) == 3 else "")
+    return p if -90 <= p[0] <= 90 and -180 <= p[1] <= 180 else None
+
 def _home_pos_load():
-    """The home positions learned before the reboot. A missing or damaged
-    file (or a line that is no "lat lon") is no error; one that cannot be
-    read (EIO) is not saved over this boot (_home_pos_ro), as the BSSIDs."""
-    hp = wifi["home_pos"] = []
-    _home_pos_ro[0] = False
-    if not HOME_POS_FILE:
-        return
-    try:
-        f = open(HOME_POS_FILE, "rb")
-    except OSError as e:
-        if not _enoent(e):
-            _home_pos_unread(e)
-        return
-    try:
-        for _ in range(4 * HOME_POS_MAX):    # bounded, garbage lines too
-            x = f.readline(40)
-            if not x:
-                break
-            try:
-                x = x.decode().split()
-                p = (float(x[0]), float(x[1])) if len(x) == 2 else None
-            except ValueError:
-                continue                 # (no position: UnicodeError too)
-            if p and -90 <= p[0] <= 90 and -180 <= p[1] <= 180:
-                hp.append(p)
-                if len(hp) >= HOME_POS_MAX:
-                    break
-    except OSError as e:
-        _home_pos_unread(e)
-    finally:
-        f.close()
+    """The home positions learned before the reboot (_home_pos_ro, as the
+    BSSIDs)."""
+    wifi["home_pos"] = _list_load(HOME_POS_FILE, HOME_POS_MAX, _home_pos_parse,
+                                  _home_pos_ro, "home pos")
 
 _home_pos_ro = [False]                   # HOME_POS_FILE not read whole: kept
 
-def _home_pos_unread(e):
-    _home_pos_ro[0] = True
-    _bug_once("bug home pos not read %s: kept as it is this boot" % repr(e)[:50],
-              ("home pos read", type(e)))
-
 def _home_pos_save():
-    """HOME_POS_FILE rewritten (a few bytes, only when a position is new),
-    as HOME_APS_FILE: not into MIN_FREE, through a .tmp. Never raises."""
-    if not HOME_POS_FILE or _home_pos_ro[0]:
-        return
-    tmp = HOME_POS_FILE + ".tmp"
-    try:
-        room = free()
-        if room is not None and room < MIN_FREE:
-            return
-        f = open(tmp, "w")
-        try:
-            for p in wifi["home_pos"]:
-                f.write("%.6f %.6f\n" % p)
-        finally:
-            f.close()
-        os.rename(tmp, HOME_POS_FILE)
-    except (OSError, TypeError, ValueError, MemoryError) as e:
-        print("home pos", repr(e))
-        _rm(tmp)
-        if isinstance(e, OSError):
-            _bug_once("bug home pos not saved %s" % repr(e)[:50],
-                      ("home pos", type(e)))
+    """HOME_POS_FILE rewritten (a few bytes, a new position or a new
+    order), as HOME_APS_FILE."""
+    _list_save(HOME_POS_FILE, wifi["home_pos"],
+               lambda p: (b"%.6f %.6f " % (p[0], p[1])
+                          + binascii.hexlify(p[2].encode()) + b"\n"),
+               _home_pos_ro, "home pos")
 
 def _hidden_home_target(now, arrival=False):
     """Hidden home when a strong empty-SSID AP was seen.
@@ -3966,7 +3971,7 @@ def _still_beat(now):
         la = sl["last_at"]
         if not sl["home"] and (la is None
                                or _age_s(la) >= STILL_GAP // 1000):
-            m = _home_pos_m(sl["anchor"])
+            m = _home_pos_m(sl["anchor"], wifi["ssid"] or "")
             if (la is not None and _age_s(la) < STILL_HOME_FIX // 1000
                     and (m is None or m <= HOME_POS_NEAR)):
                 # the fix lost going in, the home WiFi up a minute later
@@ -3977,9 +3982,10 @@ def _still_beat(now):
                 # The fix's age alone is no door: a stay 2 km out, its fix
                 # lost there and home 2 min later (a car out of a garage),
                 # was stamped home 2 km out, the veto keeping it through
-                # every fix at home. So its anchor must be near a learned
-                # home position; with none learned it flips unconfirmed
-                # (door): no veto, the first usable fix decides (_still_active)
+                # every fix at home. So its anchor must be near a home
+                # position learned on this home network; with none learned
+                # there it flips unconfirmed (door): no veto, the first
+                # usable fix decides (_still_active)
                 sl["home"] = True
                 sl["door"] = m is None
                 sl["hb_at"] = _stamp() - (STILL_HEARTBEAT - STILL_BACK) // 1000
@@ -8327,7 +8333,8 @@ def _web_rows():
 
 _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
                                          # not, contrary measurements in a row)
-_vb_err = [0]                            # ADC errors since boot (status.json)
+_vb_err = [0, False]                     # ADC errors since boot (status.json),
+                                         # whether the last read failed
 _vb_left = [None]                        # _vbat_fit of the last sample
 _vb_low = [0]                            # measurements in a row on the battery
                                          # under VBAT_CUTOFF (the last one's V
@@ -8340,7 +8347,8 @@ _vb_chg = [None]                         # mV of the boot's first measurement
                                          # + VBAT_BOOT_RISE (_vbat)
 _vb_kept = [0, None]                     # the low count the cutoff last went by
                                          # (_vb_low: once a measurement) and why
-                                         # it did not sleep then (said once)
+                                         # it first did not sleep in this run
+                                         # of them (said once)
 
 def _vbat_read():
     """One measurement: (median V, 10th-90th percentile spread V) of
@@ -8356,9 +8364,11 @@ def _vbat_read():
         r = sorted(_vb[3].read_uv() for _ in range(VBAT_N))
     except (OSError, ValueError) as e:
         _vb_err[0] += 1
+        _vb_err[1] = True
         _vb[3] = None
         _bug_once("bug vbat %s" % repr(e)[:60], ("vbat", type(e)))
         return None, None
+    _vb_err[1] = False
     k = VBAT_N // 10
     return (round(r[VBAT_N // 2] * VBAT_DIV / 1e6, 2),
             round((r[-1 - k] - r[k]) * VBAT_DIV / 1e6, 2))
@@ -8370,7 +8380,9 @@ def _vbat():
     ADC (a host's tests) or after a failed read: counted (vbat_err), a diag
     line a kind, the ADC made again next time. A measurement that turns the
     verdict (battery: spread up to VBAT_SWING, or none) counts only as the
-    VBAT_AGAIN-th in a row: one stray one keeps the values before. Each
+    VBAT_AGAIN-th in a row: one stray one keeps the values before, and so
+    does a failed read (one read the battery gone: its history, the time
+    left and the charger's hold with it, "battery none" in the log). Each
     measurement on the battery under VBAT_CUTOFF counts in _vb_low (any
     other ends the count), the next one then VBAT_CUT_GAP s on. One on the
     battery at VBAT_CUTOFF + VBAT_BOOT_RISE or over ends the charging
@@ -8380,8 +8392,12 @@ def _vbat():
     if _recent_s(_vb[2], VBAT_CUT_GAP if _vb_low[0] else 30):
         return _vb[0], _vb[1]
     _vb[2] = _stamp()
+    e = _vb_err[0]
     v, w = _vbat_read()
     if v is None:
+        if _vb_err[0] != e and _vb[0] is not None and _vb[5] + 1 < VBAT_AGAIN:
+            _vb[5] += 1                  # (failed: the low count goes on)
+            return _vb[0], _vb[1]
         _vb[0] = _vb[1] = None
         _vb_low[0] = 0
         return None, None
@@ -8390,8 +8406,10 @@ def _vbat():
         _vb_low[0] += 1
     else:
         _vb_low[0] = 0
-        if ok and _mv(v) >= _mv(VBAT_CUTOFF) + _mv(VBAT_BOOT_RISE):
+        if (ok and _vb_chg[0] is not None
+                and _mv(v) >= _mv(VBAT_CUTOFF) + _mv(VBAT_BOOT_RISE)):
             _vb_chg[0] = None
+            _vb_chg_rtc()
     if _vb[4] is None or ok == _vb[4] or _vb[5] + 1 >= VBAT_AGAIN or _vb[0] is None:
         _vb[0], _vb[1], _vb[4], _vb[5] = v, w, ok, 0
     else:
@@ -8417,7 +8435,11 @@ def _vbat_v(p):
     """The voltage VBAT_OCV gives p % (_vbat_pct's inverse, linear between)."""
     return _vb_at(p, VBAT_PCT, VBAT_OCV)
 
-_VB_MV = tuple(int(x * 1000 + 0.5) for x in VBAT_OCV)   # VBAT_OCV in mV
+def _mv(v):
+    """V in whole mV."""
+    return int(v * 1000 + 0.5)
+
+_VB_MV = tuple(_mv(x) for x in VBAT_OCV)   # VBAT_OCV in mV
 
 def _vbat_mv(p):
     """VBAT_OCV at a whole p % in whole mV, what a jump is measured in: each
@@ -8461,7 +8483,10 @@ def _vb_say(line, t, held):
     (_vb_flush) unless the next of its kind comes first: one counted with
     none after it was never said (the discharge of 2026-11-28: its last
     knee, 3.00 V, only counted, the log's last word the knee at 3.27 V
-    before it). Only on a change, so a few writes a charge."""
+    before it). Only on a change, so a few writes a charge; but off the
+    top on USB at rest flaps (4.05 V of 4.06-4.07 at 6.5 mV of noise, a
+    sample in 16): up to a line a VBAT_SAY_GAP there, 70-90 a day
+    (simulated), a few per cent of the status lines'."""
     k = line.split(" ", 2)[1].rstrip(",")
     s = _vb_said.get(k)
     if (s is not None and t - s[0] < VBAT_SAY_GAP
@@ -8517,7 +8542,10 @@ def vbat_tick(now):
         why = _vbat_kept(_vb[0])
         if why is None:
             _vbat_cut(_vb[0])
-        elif why != _vb_kept[1]:
+        elif _vb_kept[1] is None:
+            # once a run (its first reason): at the line between the two
+            # (the charging start + 30 mV, the ADC's 10 mV steps and 6.5 mV
+            # of noise) a line on each turn wrote one every 5 s
             _vb_kept[1] = why
             _diag_write("battery empty %.2f V, %s, not sleeping" % (_vb[0], why))
     t = uptime_s(now)
@@ -8528,23 +8556,33 @@ def vbat_tick(now):
     _vb_sample(t)
     _vb_flush(t)                         # (a line kept, its gap over)
 
+def _vb_restart(t, line, held, up=None):
+    """_vb_sample's history started again at uptime t s (no battery, off
+    the top, a jump), the jumps with it: up the charger's lift (the mV
+    before it, the hold set at t, line said with "time left held"), or no
+    hold after it (line said with "hold ended" when held was one)."""
+    del _vb_hist[:]
+    _vb_jump[0], _vb_jump[1] = 0, None
+    if up is None:
+        _vb_rise[0] = None
+        _vb_say(line + (", hold ended" if held else ""), t, False)
+    else:
+        _vb_rise[0], _vb_rise[1] = t, up
+        _vb_say(line + ", time left held", t, True)
+
 def _vb_sample(t):
     """vbat_tick's sample at uptime t s: the history, the jumps, the hold,
     the time left."""
     p = _vbat_now()
     held = _vb_rise[0] is not None
     if p is None:
-        if _vb_hist or held:
-            _vb_say("battery none, samples again%s"
-                    % (", hold ended" if held else ""), t, False)
-        del _vb_hist[:]
-        _vb_jump[0], _vb_jump[1] = 0, None
+        if _vb_hist or held:             # (else none to start again)
+            _vb_restart(t, "battery none%s, samples again" % (
+                ", read failed" if _vb_err[1] else ""), held)
         _vb_left[0] = None
-        _vb_rise[0] = None
         return
     if held and t - _vb_rise[0] >= VBAT_RISE_HOLD:
-        # (over: _vbat_fit and the climb went by its age already; ended
-        # here, it is said once)
+        # (over: ended here, said once; _vbat_fit goes by _vb_rise alone)
         _vb_rise[0] = None
         held = False
         _vb_say("battery hold ended after %d min" % (VBAT_RISE_HOLD // 60), t,
@@ -8557,11 +8595,8 @@ def _vb_sample(t):
         # the charger the hold after its lift ends too (VBAT_RISE_HOLD is
         # for the settling on USB: kept, the time left was gone for an hour
         # from the plug-in, 50 min after the unplug, 2026-11-28)
-        del _vb_hist[:]
-        _vb_jump[0], _vb_jump[1] = 0, None
-        _vb_rise[0] = None
-        _vb_say("battery off the top %.2f V, samples again%s"
-                % (_vbat_v(p), ", hold ended" if held else ""), t, False)
+        _vb_restart(t, "battery off the top %.2f V, samples again" % _vbat_v(p),
+                    held)
         held = False
     r = _vb_ref() if _vb_hist else None
     d = _vbat_mv(p) - _vbat_mv(r) if r is not None else 0
@@ -8578,13 +8613,10 @@ def _vb_sample(t):
         _vb_jump[1] = t
         if _vb_jump[0] < VBAT_AGAIN:
             return
-        del _vb_hist[:]
-        _vb_rise[0] = t if d > 0 else None   # put on the charger, or off it
-        _vb_rise[1] = _vbat_mv(r)
-        _vb_say("battery jump %s %d mV, %.2f V, samples again%s" % (
-            "up" if d > 0 else "down", abs(d), _vbat_v(p),
-            ", time left held" if d > 0 else ", hold ended" if held else ""),
-            t, d > 0)
+        # put on the charger (its lift held from the mV before it), or off
+        _vb_restart(t, "battery jump %s %d mV, %.2f V, samples again" % (
+            "up" if d > 0 else "down", abs(d), _vbat_v(p)), held,
+            _vbat_mv(r) if d > 0 else None)
         held = d > 0
     _vb_jump[0], _vb_jump[1] = 0, None
     _vb_hist.append((t, p))
@@ -8609,10 +8641,6 @@ def _vb_sample(t):
         _vb_say("battery hold ended: %d mV, under %d mV where the lift began"
                 % (sum(m[-k:]) // len(m[-k:]), _vb_rise[1]), t, False)
     _vb_left[0] = _vbat_fit()
-
-def _mv(v):
-    """V in whole mV."""
-    return int(v * 1000 + 0.5)
 
 def _rtc_mem():
     """RTC memory up to a NUL as [the boot-fail count's line, the rest after
@@ -8643,14 +8671,40 @@ def _vb_rtc():
         pass
     return None
 
+def _rtc_rest(t):
+    """t (bytes) into RTC memory after the boot-fail count's line (kept),
+    or nothing after it (b""). Never raises."""
+    try:
+        c = _rtc_mem()[0]
+        machine.RTC().memory(c + b"\n" + t if t else c)
+    except Exception:
+        pass
+
 def _vb_rtc_set(r):
     """The cutoff's state r (_vb_rtc) into RTC memory after the boot-fail
     count's line (kept), or taken off (None). Never raises."""
+    _rtc_rest(b"" if r is None else b"vbat %d %d %d %d %d" % r)
+
+def _vb_chg_rtc():
+    """_vb_chg into RTC memory after the boot-fail count's line ("chg
+    <mV>"), or taken off (None): a reset while it runs (an OTA install, a
+    memory reboot, a crash, the watchdog) is no power-on, and its boot's
+    two measurements on a steady charge rise no VBAT_BOOT_RISE: it slept on
+    the charger, the first wake's line the full resume (half an hour at
+    least, the installed build asleep before its first check). _vbat_boot
+    reads it (_vb_rtc_chg). Never raises."""
+    _rtc_rest(b"" if _vb_chg[0] is None else b"chg %d" % _vb_chg[0])
+
+def _vb_rtc_chg():
+    """The charging start a reset kept (_vb_chg_rtc), mV, or None (none,
+    not its form, no RTC memory)."""
     try:
-        c = _rtc_mem()[0]
-        machine.RTC().memory(c if r is None else c + b"\nvbat %d %d %d %d %d" % r)
+        f = _rtc_mem()[1].split()
+        if len(f) == 2 and f[0] == b"chg" and int(f[1]) > 0:
+            return int(f[1])
     except Exception:
         pass
+    return None
 
 def _vbat_sleep(r):
     """The cutoff's state r into RTC memory (_vb_rtc: the wake reads it),
@@ -8698,7 +8752,8 @@ def _vbat_sign(t, ms=None, pct=100):
     """The empty battery on the TFT (gps_tft.empty), at pct per cent light
     for ms (VBAT_SIGN), then dark: t the running display, or None to start
     one (a power-on boot's, before it: Vext is on). Never raises: no TFT,
-    an old gps_tft, a dead bus sleep all the same."""
+    an old gps_tft, a dead bus sleep all the same, the failure printed and
+    a diag line a kind (the sign gone without a word otherwise)."""
     try:
         if t is None:
             import gps_tft as t
@@ -8708,8 +8763,12 @@ def _vbat_sign(t, ms=None, pct=100):
         feed()
         time.sleep_ms(VBAT_SIGN if ms is None else ms)
         t.off()
-    except Exception:
-        pass
+    except Exception as e:
+        try:
+            print("tft sign", repr(e))
+            _bug_once("bug tft sign %s" % repr(e)[:60], ("tft sign", type(e)))
+        except Exception:
+            pass
 
 def _vbat_cut(v):
     """The battery is empty while running: the open track flushed and
@@ -8727,7 +8786,8 @@ def _vbat_cut(v):
     sleep); it raises nothing: the board sleeps all the same. A drop at
     home that raised (_hold_drop, _still_held: a line it cannot read) is
     in that line too (`hold release failed`), the hold let go all the same:
-    the rest is written. The time left's lines _vb_say kept go first."""
+    the rest is written. The time left's lines _vb_say kept go first
+    (_diag_final)."""
     rel = None
     sl = log.get("still")                # (None: no log yet, nothing held)
     if sl is not None and not sl["active"]:
@@ -8742,11 +8802,7 @@ def _vbat_cut(v):
     except Exception as e:
         ok = e
     n = len(log.get("batch") or ())     # (RAM: gone asleep)
-    try:
-        _vb_flush(uptime_s(), True)
-    except Exception:
-        pass                             # (the diag writes never raise)
-    _diag_final()
+    _diag_final()                        # (_vb_say's kept lines first)
     _diag_write("battery empty %.2f V, sleeping%s%s%s" % (
         v, "" if rel is None else ", hold release failed %r" % (rel,),
         "" if ok is True else ", close failed" + (
@@ -8760,7 +8816,7 @@ def _vbat_cut(v):
         _vbat_sign(_tft)
     _vbat_sleep((_mv(VBAT_CUTOFF), _mv(v), 0, VBAT_WAKE, 0))
 
-def _vbat_boot():
+def _vbat_boot(woke=None, r=None):
     """At boot, first (run(): right after the watchdog, before any other
     init or flash access): VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart,
     all on the battery (spread up to VBAT_SWING: never USB without one) and
@@ -8782,11 +8838,18 @@ def _vbat_boot():
     (the charger: _vb_chg keeps the first for the running cutoff), and on
     a USB host's SOFs (_usb_host, after the measurements: a second and more
     into the boot, a host's enumeration of a woken board is done by then,
-    estimated). -> the diag line of such a start, said by run() (a wake
-    writes nothing first), or None."""
+    estimated). A reset that is neither a power-on nor a wake (an OTA
+    install, a memory reboot, a crash, the watchdog) takes the charging
+    start the run before kept (_vb_rtc_chg) as a rise's first: the cell
+    more than VBAT_BOOT_RISE over it starts, it kept. -> the diag line of
+    such a start, said by run() (a wake writes nothing first), or None.
+    woke and r as run() read them (_woke, _vb_rtc: .env read when r is
+    None), or read here (woke None)."""
     _vb_chg[0] = None
-    woke = _woke()
-    r = _vb_rtc() if woke else None
+    if woke is None:
+        woke = _woke()
+        r = _vb_rtc() if woke else None
+    c = None if woke or _cause() == getattr(machine, "PWRON_RESET", 1) else _vb_rtc_chg()
     cut = _mv(VBAT_CUTOFF) if r is None else r[0]
     if not cut:
         return None
@@ -8803,12 +8866,19 @@ def _vbat_boot():
             feed()
         x, w = _vbat_read()
         if x is None or w > VBAT_SWING or _mv(x) >= lim:
-            if x is not None and w <= VBAT_SWING and _mv(x) < top:
-                _vb_chg[0] = r[4]        # (the lift: the charger)
+            if x is not None and w <= VBAT_SWING:
+                if _mv(x) < top:
+                    _vb_chg[0] = r[4]    # (the lift: the charger)
+                elif c is not None and _mv(x) - c > _mv(VBAT_BOOT_RISE):
+                    _vb_chg[0] = c       # (still charging: kept)
             return None
         if v0 is None:
             v0 = x
         v = x
+    if c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE):
+        _vb_chg[0] = c
+        return ("battery empty %.2f V at boot, charging since %.2f V, not sleeping"
+                % (v, c / 1000))
     if not woke and _mv(v) - _mv(v0) > _mv(VBAT_BOOT_RISE):
         _vb_chg[0] = _mv(v0)
         return "battery empty %.2f -> %.2f V at boot, charging, not sleeping" % (v0, v)
@@ -8870,7 +8940,7 @@ def _vbat_fit():
     n = len(h)
     if n < 2 or h[-1][0] - h[0][0] < VBAT_SPAN or h[-1][1] >= 99:
         return None
-    if _vb_rise[0] is not None and h[-1][0] - _vb_rise[0] < VBAT_RISE_HOLD:
+    if _vb_rise[0] is not None:          # (_vb_sample ends it at its age)
         return None
     mt = sum(t for t, _ in h) / n
     mp = sum(p for _, p in h) / n
@@ -10609,14 +10679,16 @@ def run():
         # the cutoff's sleep before even .env is read (its cutoff is in RTC
         # memory). The .env refusals wait for it (said)
         env, said, note = None, [], None
+        woke = _woke()
         try:
-            if not _woke() or _vb_rtc() is None:
+            r = _vb_rtc() if woke else None
+            if r is None:                # (_vbat_boot's line: .env's then)
                 env = _boot_env(said)
-            note = _vbat_boot()          # (why it started under the line)
+            note = _vbat_boot(woke, r)   # (why it started under the line)
         except Exception as e:           # (a bug in it never keeps the
             note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
         _vext_on()                       # (a wake kept it off)
-        if _woke():
+        if woke:
             _gps_tx_back()               # (and the UART's TX an input)
         if env is None:
             env = _boot_env(said)
@@ -10651,6 +10723,10 @@ def run():
             sys.print_exception(e)
         else:
             print("crash", e)
+        try:
+            _vb_flush(uptime_s(), True)  # (the battery lines kept: RAM)
+        except Exception:
+            pass
         _diag_write("crash up %d %s" % (uptime_s(), repr(e)))
         _ota_mark("crash")               # (a pending build is bad)
         try:
