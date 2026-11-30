@@ -16405,6 +16405,7 @@ else:
         ("bug upload ValueError('x')", "bug"),
         ("bug tft OSError(5)", "bug"),
         ("bug vbat OSError(116)", "bug"),
+        ("bug vbat boot RuntimeError('adc')", "bug"),
         ("bug keepalive OSError(28)", "bug"),
         ("bug nmea RMC TypeError('x')", "bug"),
         ("bug gps setup TypeError('x')", "bug"),
@@ -20385,12 +20386,14 @@ try:
     # MAIN-SLIM: main.py is compiled on the board at every boot (its code
     # in the heap for the whole run, ~5 KB more while it compiles): the OTA
     # and retry helpers live in the frozen gps_boot, the retry timer is a
-    # virtual one (hardware Timer(0) is the logger's Ctrl-C keep-alive)
+    # virtual one (hardware Timer(0) is the logger's Ctrl-C keep-alive).
+    # 4100 B: 3962 before its count writer kept the cutoff's state after
+    # the count's line (VBAT-WAKE)
     with open(os.path.join(ROOT, "main.py")) as f:
         msrc = f.read()
     check("MAIN-SLIM: main.py leaves the OTA and retry code to gps_boot",
           "import gps_boot" in msrc and "def _ota_unshadow" not in msrc
-          and "Timer(" not in msrc and len(msrc) < 4000, len(msrc))
+          and "Timer(" not in msrc and len(msrc) < 4100, len(msrc))
     # MAIN-CRASH: a pending image that fails in main.py (its import, or
     # run() before its own crash branch) reset without OTA_MARK: the old
     # firmware took it for an external reset, a try, and installed the bad
@@ -25247,7 +25250,7 @@ check("TFT-WIRING: run() starts it, once, at TFT_LIGHT and the backlight pin (HE
       "after .env is read (TFT_LIGHT / TFT_IDLE: no glow at a level of 0) and before the first GPS "
       "setup; the loop ticks it",
       _ft_seen == ["start(%d, %d)" % (gl.TFT_LIGHT, gl.HELTEC_TFT_BL), "route"]
-      and _runs.index("load_env(ENV_FILE)") < _runs.index("_tft_env(env)")
+      and _runs.index("_boot_env(said)") < _runs.index("_tft_env(env)")
       < _runs.index("_tft_start()") < _runs.index("gps_setup()")
       and "tft_tick(now)" in _loops, repr(_ft_seen))
 
@@ -31347,11 +31350,14 @@ def _vc_run_ticks(uv_at, secs, step=1):
 
 
 def _vc_boot(cause, uvs):
-    """_vbat_boot at reset cause cause, the reads uvs one measurement each.
-    -> whether it slept."""
+    """_vbat_boot at reset cause cause, the reads uvs one measurement each;
+    a wake (4) has the cut's state in RTC memory (at VBAT_CUTOFF, the
+    cutoff's first sleep), a power-on none. -> whether it slept."""
     _vc_ev[:] = []
     _deepsleeps[:] = []
     _reset_cause[0] = cause
+    RTC.mem = (b"0\nvbat %d 2950 0 600 0" % int(gl.VBAT_CUTOFF * 1000 + 0.5)
+               if cause == 4 else b"")
     seq_ = list(uvs)
     orig_read = gl._vbat_read
 
@@ -31441,6 +31447,7 @@ if _vc_ok:
             _vc_ev[:] = []
             _deepsleeps[:] = []
             _reset_cause[0] = cause_
+            RTC.mem = b"0\nvbat 3000 2950 0 600 0" if cause_ == 4 else b""
             _VbAdc.uv = _vc_uv(2.95)
             _vb_reset()
             gl._wdt = None
@@ -31513,12 +31520,13 @@ check("VBAT-CUT: USB never sleeps: the charger's swing without a battery (its "
                                                  "b_noadc")]))
 check("VBAT-CUT: at boot, a power-on under the cutoff writes one line and sleeps "
       "(over it boots); a wake from the cutoff's sleep under it + VBAT_RESUME sleeps "
-      "again writing nothing (over it boots); one stray low measurement boots",
+      "again writing nothing, twice as long (over it boots); one stray low "
+      "measurement boots",
       _vc_ok and "bug" not in vc
       and vc["b_pwr"] == (True, [("diag", "battery empty 2.95 V at boot, sleeping"),
                                  _vc_vext, ("sleep",)], [_vc_wake])
       and vc["b_pwr_ok"] is False
-      and vc["b_wake"] == (True, [_vc_vext, ("sleep",)], [_vc_wake])
+      and vc["b_wake"] == (True, [_vc_vext, ("sleep",)], [2 * _vc_wake])
       and vc["b_wake_ok"] is False and vc["b_stray"] is False,
       repr(vc.get("bug") or [vc.get(k) for k in ("b_pwr", "b_pwr_ok", "b_wake",
                                                  "b_wake_ok", "b_stray")]))
@@ -31552,7 +31560,7 @@ check("VBAT-CUT: run(): a wake still low sleeps before any write (no diag line, 
       "the import's Vext releases the hold",
       _vc_ok and "bug" not in vc
       and [e for e in vc["run4"][0] if e[0] != "pin"][:1] == [("sleep",)]
-      and vc["run4"][1] == [_vc_wake]
+      and vc["run4"][1] == [2 * _vc_wake]
       and [e for e in vc["run1"][0] if e[0] != "pin"][:2]
       == [("diag", "battery empty 2.95 V at boot, sleeping"), ("sleep",)]
       and vc["run1"][1] == [_vc_wake]
@@ -31676,6 +31684,326 @@ check("VBAT-CUT-EXIT: a close that raised: what it raised and the lines lost in 
       and vx["raise"][1][1] == "battery empty 2.95 V, sleeping, close failed %r, "
       "40 lines lost" % (OSError(5),) and vx["raise"][0],
       repr(vx.get("bug") or vx.get("raise")))
+
+# VBAT-WAKE: the cutoff's wake. run() did the receiver's, the track's, the
+# WiFi's and the upload's resets (the backlog counted, the TLS context, a
+# mark removed) and read .env before the battery check, the import had
+# turned Vext (the GNSS, its LNA, the TFT) on: every low wake, 144 a day at
+# the cell's lowest, was a whole boot with the receiver on. Now the check is
+# first, a wake with the cut's state in RTC memory touches no file, and Vext
+# stays off on a wake until the check lets it boot. The sleep doubled from
+# VBAT_WAKE to VBAT_WAKE_MAX (fixed at 10 min it drained the empty cell), a
+# rise of VBAT_WAKE_LIFT over the last low wake is the charger, the low
+# wakes are counted for the next boot's first line, and a bug in the check
+# is a diag line, not a silent cutoff off. The state follows the boot-fail
+# count's line in RTC memory: main.py and gps_boot read and keep that line.
+_vw_ok = all(hasattr(gl, n_) for n_ in ("_vb_rtc", "VBAT_WAKE_MAX", "VBAT_WAKE_LIFT"))
+_vw_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+             gl.ENV_FILE, gl._wdt, gl.DIAG, gl.flush, gl.load_env, gl.log_reset,
+             gl.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
+             builtins.open, RTC.mem, _vc_m.deepsleep)
+_vw_ev = []
+vw = {}
+
+
+class _VwStop(BaseException):
+    """Ends run() at its boot line (no Exception: run() catches those)."""
+
+
+class _VwPin(Pin):
+    def __init__(self, n, *a, **k):
+        Pin.__init__(self, n, *a, **k)
+        if n == gl.HELTEC_VEXT and "value" in k:
+            _vw_ev.append(("vext", k["value"]))
+
+
+def _vw_spy(name, fn):
+    def f(*a, **k):
+        _vw_ev.append(name)
+        return fn(*a, **k)
+    return f
+
+
+def _vw_open(path, *a, **k):
+    _vw_ev.append(("open", os.path.basename(str(path))))
+    return _vw_saved[15](path, *a, **k)
+
+
+def _vw_boot(cause, v, mem):
+    """_vbat_boot at cause, a steady v V, RTC memory mem. -> (the s it
+    slept or None: booted, RTC memory after)."""
+    RTC.mem = mem
+    _deepsleeps[:] = []
+    _reset_cause[0] = cause
+    _VbAdc.uv = _vc_uv(v)
+    _vb_reset()
+    try:
+        gl._vbat_boot()
+        slept = None
+    except SystemExit:
+        slept = _deepsleeps[-1] // 1000
+    finally:
+        _reset_cause[0] = 1
+    return slept, RTC.mem
+
+
+def _vw_run(cause, v, mem):
+    """run() at cause, a steady v V, RTC memory mem, every open, reset,
+    .env read and Vext level in _vw_ev, stopped at its boot line. -> (the
+    events, the ms it slept)."""
+    _vw_ev[:] = []
+    _deepsleeps[:] = []
+    RTC.mem = mem
+    _reset_cause[0] = cause
+    _VbAdc.uv = _vc_uv(v)
+    _vb_reset()
+    gl._wdt = None
+    builtins.open = _vw_open
+    try:
+        gl.run()
+        _vw_ev.append("returned")
+    except SystemExit as e_:
+        _vw_ev.append(("exit", str(e_)))
+    except _VwStop:
+        pass
+    finally:
+        builtins.open = _vw_saved[15]
+        _reset_cause[0] = 1
+    return list(_vw_ev), list(_deepsleeps)
+
+
+_VW_CUT = b"2\nvbat 3000 2950 0 600 0"   # the count 2, the cut at 2.95 V
+if _vw_ok:
+    _vc_m.ADC = _VbAdc
+    _vc_m.deepsleep = _deepsleep
+    try:
+        gl._diag_write = lambda ln: _vw_ev.append(("diag", ln))
+        gl._close_file = lambda fx=None: True
+        gl.wifi_stop = lambda: None
+        gl.flush = lambda *a, **k: None
+        gl.VBAT_CUTOFF = 3.0
+        gl.DIAG = 60000
+        # the cut: its state after the count's line, the count kept
+        RTC.mem = b"2"
+        _deepsleeps[:] = []
+        try:
+            gl._vbat_cut(2.95)
+        except SystemExit:
+            pass
+        vw["cut"] = (RTC.mem, list(_deepsleeps))
+        # low wakes: each doubles the sleep up to VBAT_WAKE_MAX, its reading
+        # kept, counted; rises of 10 mV are no charger
+        m_, seq_ = RTC.mem, []
+        for v_ in (3.10, 3.11, 3.12, 3.13, 3.14):
+            sl_, m_ = _vw_boot(4, v_, m_)
+            seq_.append(sl_)
+        vw["seq"] = (seq_, m_)
+        # the charger: VBAT_WAKE_LIFT over the last low wake (3.13 V) boots
+        # under the line, less sleeps; the first wake has no reading to go by
+        # (the cut's 2.95 V was under load): 3.30 V sleeps
+        _vw_last = b"2\nvbat 3000 2950 3 3600 3130"
+        vw["lift"] = [_vw_boot(4, v_, _vw_last)[0] for v_ in (3.25, 3.23, 3.20)]
+        vw["first"] = _vw_boot(4, 3.30, _VW_CUT)
+        # at the highest .env cutoff the lift still boots under VBAT_RESUME_MAX
+        vw["lift36"] = [_vw_boot(4, v_, b"0\nvbat 3600 3550 2 2400 3700")[0]
+                        for v_ in (3.85, 3.75)]
+        # the cutoff comes from RTC memory, not .env (not read on a wake): a
+        # cut at 3.6 V (.env then) sleeps at 3.90 V with 3.0 V in VBAT_CUTOFF
+        vw["own_cut"] = _vw_boot(4, 3.90, b"0\nvbat 3600 3550 1 1200 3850")[0]
+        # a wake without the state (an older build's cut, a writer that wiped
+        # it): .env's cutoff, counted from here
+        vw["no_state"] = _vw_boot(4, 3.10, b"2")
+        # a power-on (the reset button) keeps a state RTC memory kept for its
+        # boot line, boots over the cutoff
+        vw["pwr_keep"] = _vw_boot(1, 3.10, b"0\nvbat 3000 2950 4 3600 3120")
+        # run(): a wake still low sleeps before anything else: no file
+        # opened, no .env read, no reset, Vext never on
+        gl.Pin = _VwPin
+        gl.load_env = _vw_spy("load_env", _vw_saved[9])
+        gl.log_reset = _vw_spy("log_reset", _vw_saved[10])
+        gl.wifi_reset = _vw_spy("wifi_reset", _vw_saved[11])
+        gl.up_reset = _vw_spy("up_reset", _vw_saved[12])
+        gl._rcv.reset = _vw_spy("rcv_reset", _vw_saved[13])
+
+        def _vw_db():
+            _vw_ev.append("diag_boot")
+            raise _VwStop()
+        gl._diag_boot = _vw_db
+        _vw_env = os.path.join(diag_dir, "vw.env")
+        with open(_vw_env, "w") as f_:
+            f_.write("VBAT_CUTOFF=3.0\nDIAG=60\n")
+        gl.ENV_FILE = _vw_env
+        vw["run_low"] = _vw_run(4, 3.10, _VW_CUT)
+        # a power-on low: .env read for its cutoff, nothing reset
+        vw["run_pwr"] = _vw_run(1, 2.95, b"")
+        # a wake that boots: Vext on, then .env, then the resets
+        vw["run_up"] = _vw_run(4, 3.60, _VW_CUT)
+        # a bug in the check (the ADC raising what _vbat_read lets through):
+        # the logger starts, a diag line says it
+        _VbAdc.fail = RuntimeError("adc")
+        try:
+            vw["run_bug"] = _vw_run(1, 2.95, b"")
+        finally:
+            _VbAdc.fail = None
+        gl._diag_boot = _vw_saved[14]
+        # the next real boot's first line: the cut, the low wakes, the last
+        # one's V; the state taken off, the count kept
+        _vw_ev[:] = []
+        RTC.mem = b"0\nvbat 3000 2950 4 3600 3120"
+        gl._diag_boot()
+        _vw_b1 = (list(_vw_ev), RTC.mem)
+        _vw_ev[:] = []
+        gl._diag_boot()
+        vw["report"] = (_vw_b1, list(_vw_ev), RTC.mem)
+        _vw_ev[:] = []
+        RTC.mem = _VW_CUT
+        gl._diag_boot()
+        vw["report0"] = list(_vw_ev)
+    except Exception as e_:
+        vw["bug"] = repr(e_)
+        import traceback
+        traceback.print_exc()
+    finally:
+        if hasattr(_vc_m, "ADC"):
+            del _vc_m.ADC
+        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+         gl.ENV_FILE, gl._wdt, gl.DIAG, gl.flush, gl.load_env, gl.log_reset,
+         gl.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
+         builtins.open, RTC.mem, _vc_m.deepsleep) = _vw_saved
+        _vb_reset()
+        _reset_cause[0] = 1
+_VW_RESETS = ("load_env", "log_reset", "wifi_reset", "up_reset", "rcv_reset")
+check("VBAT-WAKE: run(): a wake still low sleeps first: no file opened, no .env "
+      "read, no reset (the backlog, the TLS context), Vext never on",
+      _vw_ok and "bug" not in vw
+      and vw["run_low"][0] == [("vext", 0), ("exit", "machine.deepsleep")]
+      and vw["run_low"][1] == [1200000],
+      repr(vw.get("bug") or vw.get("run_low")))
+check("VBAT-WAKE: run(): a power-on low reads .env (its cutoff) and resets "
+      "nothing before it sleeps",
+      _vw_ok and "bug" not in vw
+      and [e for e in vw["run_pwr"][0] if e in _VW_RESETS] == ["load_env"]
+      and ("open", "vw.env") in vw["run_pwr"][0]
+      and ("vext", 1) not in vw["run_pwr"][0]
+      and vw["run_pwr"][0][-1] == ("exit", "machine.deepsleep"),
+      repr(vw.get("bug") or vw.get("run_pwr")))
+_vw_up = [e for e in (vw.get("run_up") or [[]])[0]
+          if e in _VW_RESETS + ("diag_boot",) or e in (("vext", 0), ("vext", 1))]
+check("VBAT-WAKE: run(): a wake that boots turns Vext on, then reads .env, "
+      "then resets, then the boot line",
+      _vw_ok and "bug" not in vw
+      and _vw_up == [("vext", 1), "load_env", "rcv_reset", "log_reset",
+                     "wifi_reset", "up_reset", "diag_boot"]
+      and vw["run_up"][1] == [],
+      repr(vw.get("bug") or vw.get("run_up")))
+_vw_imp = {}
+if _vw_ok:
+    for c_ in (4, 1):
+        _reset_cause[0] = c_
+        _pin_levels[:] = []
+        try:
+            gl = _reload_logger()
+        finally:
+            _reset_cause[0] = 1
+        _vw_imp[c_] = [lv[1] for lv in _pin_levels if lv[0] == gl.HELTEC_VEXT]
+check("VBAT-WAKE: the import keeps Vext off on a wake from deep sleep (the hold "
+      "released at 0), on at a power-on",
+      _vw_imp.get(4) == [0] and _vw_imp.get(1) == [1], repr(_vw_imp))
+check("VBAT-WAKE: the cut's state follows the boot-fail count's line in RTC "
+      "memory (the count kept), its first sleep VBAT_WAKE",
+      _vw_ok and "bug" not in vw
+      and vw["cut"] == (b"2\nvbat 3000 2950 0 600 0", [gl.VBAT_WAKE * 1000]),
+      repr(vw.get("bug") or vw.get("cut")))
+check("VBAT-WAKE: each wake still low doubles the sleep up to VBAT_WAKE_MAX "
+      "(20, 40, 60, 60, 60 min), counted, its reading kept, the count's line kept",
+      _vw_ok and "bug" not in vw
+      and vw["seq"] == ([1200, 2400, 3600, 3600, 3600], b"2\nvbat 3000 2950 5 3600 3140"),
+      repr(vw.get("bug") or vw.get("seq")))
+check("VBAT-WAKE: the charger under the line: VBAT_WAKE_LIFT over the last low "
+      "wake boots (3.25, 3.23 V on 3.13), less sleeps (3.20); the first wake has "
+      "none to go by (3.30 V on a cut at 2.95 under load sleeps); at a 3.6 V "
+      "cutoff 3.85 V on 3.70 boots, 3.75 sleeps",
+      _vw_ok and "bug" not in vw
+      and vw["lift"] == [None, None, 3600]
+      and vw["first"] == (1200, b"2\nvbat 3000 2950 1 1200 3300")
+      and vw["lift36"] == [None, 3600],
+      repr(vw.get("bug") or [vw.get(k) for k in ("lift", "first", "lift36")]))
+check("VBAT-WAKE: a wake takes the cutoff from RTC memory, not .env (a cut at 3.6 V "
+      "sleeps at 3.90 V); without the state .env's, counted from that wake; a "
+      "power-on boots over the cutoff and keeps the state for its boot line",
+      _vw_ok and "bug" not in vw and vw["own_cut"] == 2400
+      and vw["no_state"] == (1200, b"2\nvbat 3000 3100 1 1200 3100")
+      and vw["pwr_keep"] == (None, b"0\nvbat 3000 2950 4 3600 3120"),
+      repr(vw.get("bug") or [vw.get(k) for k in ("own_cut", "no_state", "pwr_keep")]))
+_vw_bug = [e for e in (vw.get("run_bug") or [[]])[0]
+           if isinstance(e, tuple) and e[0] == "diag"]
+check("VBAT-WAKE: a bug in the boot check (the ADC raising) is a diag line, "
+      "the logger starts all the same, Vext on",
+      _vw_ok and "bug" not in vw
+      and _vw_bug == [("diag", "bug vbat boot %r" % (RuntimeError("adc"),))]
+      and ("vext", 1) in vw["run_bug"][0] and "diag_boot" in vw["run_bug"][0]
+      and vw["run_bug"][1] == [],
+      repr(vw.get("bug") or vw.get("run_bug")))
+_vw_rep = vw.get("report") or (([], b""), [], b"")
+check("VBAT-WAKE: the next real boot's first line says the cut, the low wakes and "
+      "the last one's V, then takes the state off (the count kept); the boot "
+      "after says nothing of it; no wake yet: no last",
+      _vw_ok and "bug" not in vw and len(_vw_rep[0][0]) == 1
+      and _vw_rep[0][0][0][1].startswith("boot cause ")
+      and _vw_rep[0][0][0][1].endswith(" cut 2.95 wakes 4 last 3.12")
+      and _vw_rep[0][1] == b"0"
+      and len(_vw_rep[1]) == 1 and " cut " not in _vw_rep[1][0][1]
+      and len(vw["report0"]) == 1 and vw["report0"][0][1].endswith(" cut 2.95 wakes 0"),
+      repr(vw.get("bug") or (vw.get("report"), vw.get("report0"))))
+# RTC memory: the count's line first, the state after it. main.py's and
+# gps_boot's parsers read the count up to the line break (a bare "%d", an
+# older board's, still is one), their writers and the logger's keep the rest
+_vw_rt = {}
+try:
+    _vw_bp = os.path.join(ROOT, "main.py")
+    _vw_ns = {"Pin": Pin, "RTC": RTC, "machine": sys.modules["machine"],
+              "time": time, "__name__": "boot_helpers"}
+    exec(compile(_slurp(_vw_bp), _vw_bp, "exec"), _vw_ns)
+    _VW_ST = b"\nvbat 3000 2950 4 3600 3120"
+    _vw_rt["parse"] = [_vw_ns["_parse_count"](b"3" + _VW_ST), _vw_ns["_parse_count"](b"7"),
+                       _vw_ns["_parse_count"](_VW_ST), _gboot._count(b"3" + _VW_ST),
+                       _gboot._count(b"7")]
+    RTC.mem = b"3" + _VW_ST
+    _vw_ns["_boot_fail_set"](4)
+    _vw_rt["main_set"] = (RTC.mem, _vw_ns["_boot_fail_get"]())
+    RTC.mem = b"3"
+    _vw_ns["_boot_fail_set"](4)
+    _vw_rt["main_bare"] = RTC.mem
+    RTC.mem = b"3" + _VW_ST
+    _gboot.fail_set(5)
+    _vw_rt["boot_set"] = (RTC.mem, _gboot.fail_get())
+    RTC.mem = b"3" + _VW_ST
+    gl._boot_ok_done = False
+    gl._boot_ok()
+    _vw_rt["ok"] = RTC.mem
+    RTC.mem = b"3" + _VW_ST
+    _vw_rt["bump"] = (gl._boot_fail_bump(), RTC.mem)
+    _vw_rt["state"] = []
+    for m_ in (b"3" + _VW_ST, _VW_ST, b"7", b"", b"3\nvbat 1 2",
+               b"3\nvbat 3000 2950 -1 600 0", b"3\nvbat 3000 2950 x 600 0",
+               b"3\nother 1 2 3 4 5", b"3\nvbat 0 2950 0 600 0", b"\xff\xfe\nvbat"):
+        RTC.mem = m_
+        _vw_rt["state"].append(gl._vb_rtc() if hasattr(gl, "_vb_rtc") else "none")
+except Exception as e_:
+    _vw_rt["bug"] = repr(e_)
+finally:
+    RTC.mem = b""
+    gl._boot_ok_done = False
+_VW_T = (3000, 2950, 4, 3600, 3120)
+check("VBAT-WAKE: RTC memory: main.py and gps_boot read the count before the "
+      "state, a bare count as before; their writers, _boot_ok and the crash bump "
+      "keep the state; the logger reads it only in its own form",
+      "bug" not in _vw_rt and _vw_rt["parse"] == [3, 7, 0, 3, 7]
+      and _vw_rt["main_set"] == (b"4" + _VW_ST, 4) and _vw_rt["main_bare"] == b"4"
+      and _vw_rt["boot_set"] == (b"5" + _VW_ST, 5)
+      and _vw_rt["ok"] == b"0" + _VW_ST and _vw_rt["bump"] == (4, b"4" + _VW_ST)
+      and _vw_rt["state"] == [_VW_T, _VW_T] + [None] * 8,
+      repr(_vw_rt))
 
 _run_ended.append(1)
 _summary()

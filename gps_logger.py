@@ -78,8 +78,28 @@ WEB_AWAY = False                         # .env WEB_AWAY=1: keep the radio on
 # logger runs (dark until then). main.py keeps the boot-bypass pin.
 HELTEC_VEXT = 3                          # high: the rail of the UC6580
 HELTEC_TFT_BL = 21                       # the TFT's backlight (given to gps_tft.start)
-Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)   # (the cutoff's sleep held it
-Pin(HELTEC_TFT_BL, Pin.OUT, value=0)              # low: _vbat_sleep)
+
+def _woke():
+    """Whether this boot is a wake from deep sleep (the battery cutoff's:
+    _vbat_sleep is the logger's only one)."""
+    try:
+        return machine.reset_cause() == machine.DEEPSLEEP_RESET
+    except Exception:                    # (a host's machine without them)
+        return False
+
+def _vext_on():
+    """The GNSS's rail on, its hold released."""
+    Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)
+
+# The cutoff's sleep held Vext low (_vbat_sleep): released here, on at once
+# but on a wake from that sleep, where run() turns it on once _vbat_boot let
+# the board boot (a low wake slept again with the receiver, its LNA and the
+# TFT on for the whole boot, 144 times a day at the cell's lowest)
+if _woke():
+    Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=False)
+else:
+    _vext_on()
+Pin(HELTEC_TFT_BL, Pin.OUT, value=0)
 # The battery (SH1.25-2; the board charges it and switches between USB and
 # it): VBAT through 390k/100k to GPIO1 (ADC1_CH0), GPIO2 high switches the
 # divider on (left on: 8.6 uA at 4.2 V). Measured on USB without a battery
@@ -185,7 +205,30 @@ VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
                                          # here, not by a lower VBAT_CUT_RANGE,
                                          # whatever VBAT_RESUME is: 60 mV under
                                          # 4.06, 9 of the board's noise sigma
-VBAT_WAKE = 600                          # s the board sleeps between checks
+VBAT_WAKE = 600                          # s the cutoff's first sleep; each
+VBAT_WAKE_MAX = 3600                     # wake still low doubles it, up to
+                                         # this (kept in RTC memory, _vb_rtc):
+                                         # 10, 20, 40, 60, 60 ... min. A low
+                                         # wake (~2-3 s awake, the GNSS off:
+                                         # ~0.03 mAh, estimated) every 10 min
+                                         # took ~4 mAh a day off a cell with
+                                         # ~5 mAh left under 3.0 V (2026-11-28:
+                                         # 3.00 -> 2.83 V in 2 min at the
+                                         # board's ~166 mA); hourly ~0.7, the
+                                         # order of the board's own sleep draw
+                                         # (~30 uA, not measured), so a longer
+                                         # one saves little and the charger
+                                         # waited longer for its wake (the
+                                         # reset button starts at once)
+VBAT_WAKE_LIFT = 0.1                     # V over the last low wake's reading
+                                         # a wake boots at under the line: the
+                                         # charger (its lift alone 180 mV;
+                                         # each wake reads at rest, the GNSS
+                                         # off, 15 of the board's 6.5 mV noise
+                                         # sigma). The first wake has none:
+                                         # the cut read under load, and off it
+                                         # the cell rests back up (by how much
+                                         # not measured)
 VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 
@@ -694,15 +737,23 @@ def _diag_boot():
     switching back on; 2 hard reset: machine.reset(), also a panic; 3 WDT;
     4 deep sleep; 5 soft reset; 0 other, e.g. USB-JTAG) and how long the run
     before lasted (prev_up s, to within DIAG; from that run's last lines,
-    read first)."""
+    read first). After the battery cutoff's sleep (its state in RTC memory,
+    _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V at the
+    cut, the wakes still low since (they write nothing) and the last one's
+    V."""
     _diag_prev()
     try:
         cause = machine.reset_cause()
     except Exception:
         cause = None
-    _diag_write("boot cause %s prev_up %s mhz %d mem %d" % (
+    r = _vb_rtc()
+    _diag_write("boot cause %s prev_up %s mhz %d mem %d%s" % (
         cause, "-" if prev_run["up"] is None else prev_run["up"],
-        machine.freq() // 1000000, py_heap()[0]))
+        machine.freq() // 1000000, py_heap()[0],
+        "" if r is None else " cut %.2f wakes %d%s" % (
+            r[1] / 1000, r[2], " last %.2f" % (r[4] / 1000) if r[4] else "")))
+    if r is not None:
+        _vb_rtc_set(None)
 
 def _idf_info():
     """(free B, largest free block B) of the ESP-IDF heap, or (None,
@@ -797,7 +848,7 @@ def _boot_ok():
         return
     _boot_ok_done = True
     try:
-        machine.RTC().memory(b"0")
+        _rtc_count(0)
     except Exception:
         pass
     try:
@@ -813,7 +864,7 @@ def _boot_fail_bump():
                 break
             n = n * 10 + c - 48
         n += 1
-        machine.RTC().memory(b"%d" % n)
+        _rtc_count(n)
     except Exception:
         pass
     return n
@@ -1084,8 +1135,8 @@ def _say(line):
 def _env_refused(key, why, used, said=None):
     """A .env value refused (_say: in the field there is no console): the
     key, why, and what is used instead, never the value itself. Into said
-    instead when given, said later (run(): after _vbat_boot, which writes
-    nothing while the battery is empty)."""
+    instead when given, said later (run(): after _vbat_boot, which sleeps
+    on an empty battery first)."""
     if said is not None:
         said.append((key, why, used))
         return
@@ -8201,26 +8252,71 @@ def vbat_tick(now):
         _vb_rise[0] = t                  # topped up, under VBAT_JUMP_MV
     _vb_left[0] = _vbat_fit()
 
-def _vbat_sleep():
-    """The GNSS's rail off (Vext: the receiver, its LNA, the TFT), held so
-    through the sleep (the import's Pin releases it), then deep sleep for
-    VBAT_WAKE s: the wake is a boot (cause DEEPSLEEP, _vbat_boot). Never
-    returns on the board."""
+def _mv(v):
+    """V in whole mV."""
+    return int(v * 1000 + 0.5)
+
+def _rtc_mem():
+    """RTC memory up to a NUL as [the boot-fail count's line, the rest after
+    its line break, b"" without]: main.py and gps_boot read the count up to
+    it and keep the rest. Raises without RTC memory."""
+    m = machine.RTC().memory().split(b"\x00", 1)[0].split(b"\n", 1)
+    return m if len(m) == 2 else [m[0], b""]
+
+def _rtc_count(n):
+    """The boot-fail count n into RTC memory, the cutoff's line kept.
+    Raises without RTC memory."""
+    t = _rtc_mem()[1]
+    machine.RTC().memory(b"%d" % n + (b"\n" + t if t else b""))
+
+def _vb_rtc():
+    """The cutoff's state in RTC memory, the line after the boot-fail
+    count's (_vbat_sleep writes it; RTC memory is kept through deep sleep
+    and resets, not a power-off): (cutoff mV, mV at the cut, low wakes
+    since, s of the sleep it woke from, mV of the last low wake or 0), or
+    None (none, not its form, no RTC memory)."""
+    try:
+        f = _rtc_mem()[1].split()
+        if len(f) == 6 and f[0] == b"vbat":
+            r = tuple(int(x) for x in f[1:])
+            if min(r) >= 0 and r[0] and r[3]:
+                return r
+    except Exception:
+        pass
+    return None
+
+def _vb_rtc_set(r):
+    """The cutoff's state r (_vb_rtc) into RTC memory after the boot-fail
+    count's line (kept), or taken off (None). Never raises."""
+    try:
+        c = _rtc_mem()[0]
+        machine.RTC().memory(c if r is None else c + b"\nvbat %d %d %d %d %d" % r)
+    except Exception:
+        pass
+
+def _vbat_sleep(r):
+    """The cutoff's state r into RTC memory (_vb_rtc: the wake reads it),
+    the GNSS's rail off (Vext: the receiver, its LNA, the TFT), held so
+    through the sleep (the import keeps it off on the wake, run() turns it
+    on once _vbat_boot let the board boot), then deep sleep for r's s: the
+    wake is a boot (cause DEEPSLEEP, _vbat_boot). Never returns on the
+    board."""
+    _vb_rtc_set(r)
     try:
         Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=True)
     except Exception:
         pass
-    machine.deepsleep(VBAT_WAKE * 1000)
+    machine.deepsleep(r[3] * 1000)
 
 def _vbat_cut(v):
     """The battery is empty while running: the open track flushed and
     closed (it uploads after the charge), a status line (_diag_final: the
     next boot's prev_up, as every deliberate reset), one diag line, the
-    radio off, then _vbat_sleep. A close that failed (False, or what it
-    raised) is in that line with the batch's lines the sleep loses (the
-    write's own error line, one per WERR_EVERY, need not be there, and
-    says nothing of the sleep); it raises nothing: the board sleeps all the
-    same."""
+    radio off, then _vbat_sleep for VBAT_WAKE, the cutoff and v kept. A
+    close that failed (False, or what it raised) is in that line with the
+    batch's lines the sleep loses (the write's own error line, one per
+    WERR_EVERY, need not be there, and says nothing of the sleep); it
+    raises nothing: the board sleeps all the same."""
     try:
         ok = _close_file()
     except Exception as e:
@@ -8235,38 +8331,56 @@ def _vbat_cut(v):
         wifi_stop()
     except Exception:
         pass
-    _vbat_sleep()
+    _vbat_sleep((_mv(VBAT_CUTOFF), _mv(v), 0, VBAT_WAKE, 0))
 
 def _vbat_boot():
-    """At boot, before the logger writes anything (run(): .env read only):
-    VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart, all on the battery
-    (spread up to VBAT_SWING: never USB without one) and under VBAT_CUTOFF,
-    sleep again (_vbat_sleep). After the cutoff's own sleep (cause
-    DEEPSLEEP) the line is VBAT_CUTOFF + VBAT_RESUME, at most
-    VBAT_RESUME_MAX (under a full cell at rest), and nothing is written; a
-    power-on boot under the cutoff writes one diag line. One measurement
-    over it, or none (no ADC, a failed read), boots."""
-    if not VBAT_CUTOFF:
+    """At boot, first (run(): right after the watchdog, before any other
+    init or flash access): VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart,
+    all on the battery (spread up to VBAT_SWING: never USB without one) and
+    under the line, sleep again (_vbat_sleep). A power-on boot's line is
+    VBAT_CUTOFF (run() read .env for it); under it one diag line. A wake
+    from the cutoff's sleep (cause DEEPSLEEP) takes the cutoff from RTC
+    memory (_vb_rtc: .env not read, nothing written; without it .env's):
+    its line is that + VBAT_RESUME, at most VBAT_RESUME_MAX (under a full
+    cell at rest), and at most VBAT_WAKE_LIFT over the last low wake's
+    reading (the charger under the line: both read at rest, the GNSS off).
+    Still low, the wake is counted and its reading kept, the next sleep
+    twice the last, VBAT_WAKE_MAX at most. One measurement over the line,
+    or none (no ADC, a failed read), boots."""
+    woke = _woke()
+    r = _vb_rtc() if woke else None
+    cut = _mv(VBAT_CUTOFF) if r is None else r[0]
+    if not cut:
         return
-    try:
-        woke = machine.reset_cause() == machine.DEEPSLEEP_RESET
-    except Exception:
-        woke = False
-    lim = VBAT_CUTOFF
+    lim = cut
     if woke:
-        lim = min(lim + VBAT_RESUME, VBAT_RESUME_MAX)
+        lim = min(lim + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
+        if r is not None and r[4]:
+            lim = min(lim, r[4] + _mv(VBAT_WAKE_LIFT))
     v = None
     for i in range(VBAT_AGAIN):
         if i:
             time.sleep_ms(VBAT_BOOT_GAP)
             feed()
         x, w = _vbat_read()
-        if x is None or w > VBAT_SWING or x >= lim:
+        if x is None or w > VBAT_SWING or _mv(x) >= lim:
             return
         v = x
-    if not woke:
-        _diag_write("battery empty %.2f V at boot, sleeping" % v)
-    _vbat_sleep()
+    if r is None:
+        r = (cut, _mv(v), 0, VBAT_WAKE, 0)
+        if not woke:
+            _diag_write("battery empty %.2f V at boot, sleeping" % v)
+    if woke:
+        r = (r[0], r[1], r[2] + 1, min(r[3] * 2, VBAT_WAKE_MAX), _mv(v))
+    _vbat_sleep(r)
+
+def _boot_env(said):
+    """.env read at boot, the settings the battery check and the diag
+    need first (DIAG, VBAT_CUTOFF), their refusals into said."""
+    env = load_env(ENV_FILE)
+    _diag_env(env, said)                 # (first: the other readers' .env
+    _vbat_env(env, said)                 # mistakes go to the diag, _env_refused)
+    return env
 
 def _vbat_env(env, said=None):
     """VBAT_CUTOFF=<V> in .env: 0 turns the cutoff off, otherwise
@@ -10038,20 +10152,29 @@ def run():
         if _wdt is None:
             _wdt = WDT(timeout=WDT_TIMEOUT)
         feed()
+        # The battery first: an empty one sleeps before any other init or
+        # flash access (the backlog counted, the TLS context, the marks the
+        # resets remove: every low wake did them, the GNSS on), a wake from
+        # the cutoff's sleep before even .env is read (its cutoff is in RTC
+        # memory). The .env refusals wait for it (said)
+        env, said, bug = None, [], None
+        try:
+            if not _woke() or _vb_rtc() is None:
+                env = _boot_env(said)
+            _vbat_boot()
+        except Exception as e:           # (a bug in it never keeps the
+            bug = e                      # logger from starting: said below)
+        _vext_on()                       # (a wake kept it off)
+        if env is None:
+            env = _boot_env(said)
+        for r in said:
+            _env_refused(*r)
+        if bug is not None:
+            _diag_write("bug vbat boot %s" % repr(bug)[:80])
         _rcv.reset()
         log_reset()
         wifi_reset()
         up_reset()
-        env = load_env(ENV_FILE)
-        said = []
-        _diag_env(env, said)             # (first: the other readers' .env
-        _vbat_env(env, said)             # mistakes go to the diag, _env_refused)
-        try:
-            _vbat_boot()                 # (an empty battery sleeps before
-        except Exception:                # any write; a bug in it never
-            pass                         # keeps the logger from starting)
-        for r in said:
-            _env_refused(*r)
         _diag_boot()
         _gps_sys_env(env)
         _min_move_env(env)

@@ -10,7 +10,7 @@ firmware R6.0.0.0Build3700.
 | Function | GPIO |
 |----------|------|
 | UC6580 TX → ESP RX / ESP TX → UC6580 RX, 115200 baud (UART1) | 33 / 34 |
-| Vext: high powers the UC6580, its LNA and the TFT | 3 |
+| Vext: high powers the UC6580, its LNA and the TFT (held low through the battery cutoff's deep sleep, and on its wake until the battery check lets it boot) | 3 |
 | Battery voltage: VBAT through 390k/100k (×4.9) / divider on (high) | 1 / 2 |
 | TFT (ST7735S, 160×80): SCK / MOSI / CS / DC / RST / backlight | 41 / 42 / 38 / 40 / 39 / 21 |
 | Boot bypass → GND (GPIO0, the button, is the download mode) | 7 |

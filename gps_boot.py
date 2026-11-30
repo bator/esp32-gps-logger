@@ -179,10 +179,18 @@ def fail_get():
         except Exception:
             return 0
 
+def _rest():
+    """RTC memory after the count's line (gps_logger's battery cutoff
+    state: its wakes read it), b"" without."""
+    m = machine.RTC().memory().split(b"\x00", 1)[0]
+    i = m.find(b"\n")
+    return m[i:] if i >= 0 else b""
+
 def fail_set(n):
-    """-> whether the count was stored (RTC memory, else the file)."""
+    """-> whether the count was stored (RTC memory, what follows its line
+    kept; else the file)."""
     try:
-        machine.RTC().memory(b"%d" % n)
+        machine.RTC().memory(b"%d" % n + _rest())
         return True
     except Exception:
         pass
