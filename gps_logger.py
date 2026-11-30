@@ -251,7 +251,15 @@ VBAT_WAKE_LIFT = 0.1                     # V over the last low wake's reading
                                          # sigma). The first wake has none:
                                          # the cut read under load, and off it
                                          # the cell rests back up (by how much
-                                         # not measured)
+                                         # not measured). Never under the
+                                         # cutoff + VBAT_BOOT_RISE: from a
+                                         # last wake at 2.85 V a 2.96 V one
+                                         # booted under the running cutoff,
+                                         # which cut it 5 s on, the wakes and
+                                         # their backoff lost; the running
+                                         # cutoff then waits while the cell
+                                         # stays over that last wake +
+                                         # VBAT_BOOT_RISE (_vb_chg)
 VBAT_BOOT_GAP = 1000                     # ms between the boot's measurements
 VBAT_BOOT_RISE = 0.03                    # V the boot's last measurement over
                                          # its first that is the charger, not
@@ -261,16 +269,36 @@ VBAT_BOOT_RISE = 0.03                    # V the boot's last measurement over
                                          # sigma of two of the board's 6.5 mV).
                                          # The running cutoff then waits while
                                          # the cell stays over that first one
-                                         # + this (_vb_chg). How fast a
-                                         # precharge lifts an empty cell is
-                                         # not measured: a slower one is the
-                                         # wakes' (VBAT_WAKE_LIFT)
+                                         # + this (_vb_chg), until the cell
+                                         # first reads the cutoff + this on the
+                                         # battery: the charge proven, a fall
+                                         # under the line after it is the
+                                         # cell's (kept for the run, a later
+                                         # discharge slept only 30 mV over the
+                                         # boot's first, 2.83-2.98 V, at the
+                                         # knee). How fast a precharge lifts
+                                         # an empty cell is not measured: a
+                                         # slower one is the wakes'
+                                         # (VBAT_WAKE_LIFT). Nor how fast a
+                                         # cell rests back up off a load: such
+                                         # a rise starts too, and the load back
+                                         # takes it under the first + this
 VBAT_SIGN = 3000                         # ms the TFT shows the empty battery
-                                         # before the cutoff's sleep (a running
-                                         # one, a power-on boot's; not a wake's:
-                                         # the GNSS's rail, the TFT's, is off,
-                                         # and nobody pressed anything): asleep
-                                         # it looked dead, on the charger too
+                                         # at full light before the running
+                                         # cutoff's sleep (not a wake's: the
+                                         # GNSS's rail, the TFT's, is off, and
+                                         # nobody pressed anything): asleep it
+                                         # looked dead, on the charger too
+VBAT_SIGN_BOOT = 1000                    # ms of it at a power-on boot's, at
+                                         # TFT_LIGHT (its default: .env not
+                                         # read for it yet), not full light:
+                                         # a brownout reset is a power-on too
+                                         # (the port's machine.reset_cause),
+                                         # the GNSS's rail on from the import,
+                                         # the cell at its weakest (2026-11-28:
+                                         # 42 boots in a minute); 3 s at full
+                                         # light kept it awake about three
+                                         # times as long there (estimated)
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 
 # The USB-C socket is the chip's USB Serial/JTAG (boards/GPS_LOGGER_S3: no
@@ -296,6 +324,21 @@ except Exception:
 # in st. It writes diag lines and feeds the watchdog through what is bound here.
 import gps_receiver as _rcv
 from gps_receiver import st, _dlon
+# Its UART's TX idles high: on a wake, Vext off, that drove the unpowered
+# UC6580's RX (through its protection diode, the rail with it) for the whole
+# battery check. An input until run() turns Vext on and gives the pin back
+# to the UART (_gps_tx_back: UART.init sets its pins again, uart_set_pin)
+if _woke():
+    Pin(_rcv.GPS_TX, Pin.IN)
+
+def _gps_tx_back():
+    """The UART's TX pin back after a wake kept it an input. Never raises:
+    a failure is a diag line (the receiver then not set up)."""
+    try:
+        _rcv.uart.init(tx=_rcv.GPS_TX, rx=_rcv.GPS_RX)
+    except Exception as e:
+        _bug_once("bug gps tx %s" % repr(e)[:60], ("gps tx", type(e)))
+
 _rcv._diag_write = lambda line: _diag_write(line)   # (late: tests replace them)
 _rcv.feed = lambda: feed()
 
@@ -8278,7 +8321,10 @@ _vb_low = [0]                            # measurements in a row on the battery
                                          # is _vb[0]: they turn the verdict)
 _vb_chg = [None]                         # mV of the boot's first measurement
                                          # when its rise let it start (the
-                                         # charger, VBAT_BOOT_RISE), or None
+                                         # charger, VBAT_BOOT_RISE; a lift
+                                         # wake's last low wake), or None: so
+                                         # too once the cell read the cutoff
+                                         # + VBAT_BOOT_RISE (_vbat)
 _vb_kept = [0, None]                     # the low count the cutoff last went by
                                          # (_vb_low: once a measurement) and why
                                          # it did not sleep then (said once)
@@ -8313,7 +8359,11 @@ def _vbat():
     verdict (battery: spread up to VBAT_SWING, or none) counts only as the
     VBAT_AGAIN-th in a row: one stray one keeps the values before. Each
     measurement on the battery under VBAT_CUTOFF counts in _vb_low (any
-    other ends the count), the next one then VBAT_CUT_GAP s on."""
+    other ends the count), the next one then VBAT_CUT_GAP s on. One on the
+    battery at VBAT_CUTOFF + VBAT_BOOT_RISE or over ends the charging
+    boot's wait (_vb_chg): the charge proven, the cell's next fall under
+    the line is the cell's (not ended at the line itself: the noise there
+    while it charges)."""
     if _recent_s(_vb[2], VBAT_CUT_GAP if _vb_low[0] else 30):
         return _vb[0], _vb[1]
     _vb[2] = _stamp()
@@ -8327,6 +8377,8 @@ def _vbat():
         _vb_low[0] += 1
     else:
         _vb_low[0] = 0
+        if ok and _mv(v) >= _mv(VBAT_CUTOFF) + _mv(VBAT_BOOT_RISE):
+            _vb_chg[0] = None
     if _vb[4] is None or ok == _vb[4] or _vb[5] + 1 >= VBAT_AGAIN or _vb[0] is None:
         _vb[0], _vb[1], _vb[4], _vb[5] = v, w, ok, 0
     else:
@@ -8381,20 +8433,26 @@ _vb_jump = [0, None]                     # samples in a row that jumped (over
                                          # one's uptime
 _vb_said = {}                            # _vb_say's kind: [uptime s said, lines
                                          # not said since]
+_vb_said_held = [False]                  # the hold as the last line said it
 
-def _vb_say(line, t):
+def _vb_say(line, t, held):
     """A change of the time left's state in the diag log (in the field the
     hold, the jumps and the history started again were seen only as a
     vbat_left_s gone): one line of a kind (its second word) per
-    VBAT_SAY_GAP, the ones between counted into the next. Only on a change,
-    so a few writes a charge."""
+    VBAT_SAY_GAP, the ones between counted into the next, but always one
+    that turns the hold (held: the time left held after it) from what the
+    last line said, so the log's last word is the state (a top-up of 6 min:
+    its unplug, "jump" as the plug-in, was only counted, the line before it
+    saying held). Only on a change, so a few writes a charge."""
     k = line.split(" ", 2)[1].rstrip(",")
     s = _vb_said.get(k)
-    if s is not None and t - s[0] < VBAT_SAY_GAP:
+    if (s is not None and t - s[0] < VBAT_SAY_GAP
+            and held == _vb_said_held[0]):
         s[1] += 1
         return
     n = s[1] if s is not None else 0
     _vb_said[k] = [t, 0]
+    _vb_said_held[0] = held
     _say(line + (" (+%d more)" % n if n else ""))
 
 def vbat_tick(now):
@@ -8435,7 +8493,7 @@ def vbat_tick(now):
     if p is None:
         if _vb_hist or held:
             _vb_say("battery none, samples again%s"
-                    % (", hold ended" if held else ""), t)
+                    % (", hold ended" if held else ""), t, False)
         del _vb_hist[:]
         _vb_jump[0], _vb_jump[1] = 0, None
         _vb_left[0] = None
@@ -8446,7 +8504,8 @@ def vbat_tick(now):
         # here, it is said once)
         _vb_rise[0] = None
         held = False
-        _vb_say("battery hold ended after %d min" % (VBAT_RISE_HOLD // 60), t)
+        _vb_say("battery hold ended after %d min" % (VBAT_RISE_HOLD // 60), t,
+                False)
     if p < 99 and _vb_hist and _vb_hist[-1][1] >= 99:
         # off the top: everything from VBAT_OCV[0] up reads 100 %, the
         # charger's plateau and a full cell just off it alike, so the unplug
@@ -8459,7 +8518,7 @@ def vbat_tick(now):
         _vb_jump[0], _vb_jump[1] = 0, None
         _vb_rise[0] = None
         _vb_say("battery off the top %.2f V, samples again%s"
-                % (_vbat_v(p), ", hold ended" if held else ""), t)
+                % (_vbat_v(p), ", hold ended" if held else ""), t, False)
         held = False
     r = _vb_ref() if _vb_hist else None
     d = _vbat_mv(p) - _vbat_mv(r) if r is not None else 0
@@ -8470,7 +8529,7 @@ def vbat_tick(now):
         # again and the time left was gone in the last 5 min. No charger
         # takes the voltage down; one put on lifts it, a jump up still
         _vb_say("battery knee %.2f V, a jump down %d mV kept: the cell's fall"
-                % (_vbat_v(p), -d), t)
+                % (_vbat_v(p), -d), t, held)
     elif abs(d) > VBAT_JUMP_MV:
         _vb_jump[0] += 1
         _vb_jump[1] = t
@@ -8481,7 +8540,8 @@ def vbat_tick(now):
         _vb_rise[1] = _vbat_mv(r)
         _vb_say("battery jump %s %d mV, %.2f V, samples again%s" % (
             "up" if d > 0 else "down", abs(d), _vbat_v(p),
-            ", time left held" if d > 0 else ", hold ended" if held else ""), t)
+            ", time left held" if d > 0 else ", hold ended" if held else ""),
+            t, d > 0)
         held = d > 0
     _vb_jump[0], _vb_jump[1] = 0, None
     _vb_hist.append((t, p))
@@ -8495,7 +8555,7 @@ def vbat_tick(now):
             b = min(b, _vb_rise[1])      # (the same lift still climbing)
         else:
             _vb_say("battery rise %d mV, %.2f V, time left held"
-                    % ((sum(m[k:]) - sum(m[:k])) // k, _vbat_v(p)), t)
+                    % ((sum(m[k:]) - sum(m[:k])) // k, _vbat_v(p)), t, True)
         _vb_rise[0], _vb_rise[1] = t, b
     elif held and sum(m[-k:]) < _vb_rise[1] * len(m[-k:]):
         # under where it was before the lift: no charger. A settling after
@@ -8504,7 +8564,7 @@ def vbat_tick(now):
         # 4.06-4.07 V); a load's step up is gone at the cell's fall
         _vb_rise[0] = None
         _vb_say("battery hold ended: %d mV, under %d mV where the lift began"
-                % (sum(m[-k:]) // len(m[-k:]), _vb_rise[1]), t)
+                % (sum(m[-k:]) // len(m[-k:]), _vb_rise[1]), t, False)
     _vb_left[0] = _vbat_fit()
 
 def _mv(v):
@@ -8581,7 +8641,8 @@ def _usb_host():
 def _vbat_kept(v):
     """Why the cutoff does not sleep at v V under the line, or None:
     "charging", the cell still over the boot's first measurement +
-    VBAT_BOOT_RISE after that rise let it start (_vb_chg), or "on USB", a
+    VBAT_BOOT_RISE after that rise let it start (_vb_chg, a lift wake's
+    last low wake; until the cell read over the line), or "on USB", a
     host's SOFs (_usb_host)."""
     c = _vb_chg[0]
     if c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE):
@@ -8590,19 +8651,19 @@ def _vbat_kept(v):
         return "on USB"
     return None
 
-def _vbat_sign(t):
-    """The empty battery on the TFT (gps_tft.empty), at full light for
-    VBAT_SIGN ms, then dark: t the running display, or None to start one
-    (a power-on boot's, before it: Vext is on). Never raises: no TFT, an
-    old gps_tft, a dead bus sleep all the same."""
+def _vbat_sign(t, ms=None, pct=100):
+    """The empty battery on the TFT (gps_tft.empty), at pct per cent light
+    for ms (VBAT_SIGN), then dark: t the running display, or None to start
+    one (a power-on boot's, before it: Vext is on). Never raises: no TFT,
+    an old gps_tft, a dead bus sleep all the same."""
     try:
         if t is None:
             import gps_tft as t
             t.start(0, HELTEC_TFT_BL)    # (dark until drawn: its random RAM)
         t.empty()
-        t.light(100)
+        t.light(pct)
         feed()
-        time.sleep_ms(VBAT_SIGN)
+        time.sleep_ms(VBAT_SIGN if ms is None else ms)
         t.off()
     except Exception:
         pass
@@ -8653,12 +8714,15 @@ def _vbat_boot():
     all on the battery (spread up to VBAT_SWING: never USB without one) and
     under the line, sleep again (_vbat_sleep). A power-on boot's line is
     VBAT_CUTOFF (run() read .env for it); under it one diag line and the
-    empty battery on the TFT (_vbat_sign). A wake
+    empty battery on the TFT (_vbat_sign: VBAT_SIGN_BOOT, dim). A wake
     from the cutoff's sleep (cause DEEPSLEEP) takes the cutoff from RTC
     memory (_vb_rtc: .env not read, nothing written; without it .env's):
     its line is that + VBAT_RESUME, at most VBAT_RESUME_MAX (under a full
     cell at rest), and at most VBAT_WAKE_LIFT over the last low wake's
-    reading (the charger under the line: both read at rest, the GNSS off).
+    reading (the charger under the line: both read at rest, the GNSS off),
+    that one never under the cutoff + VBAT_BOOT_RISE (under the running
+    cutoff's line it was cut seconds on), and the last low wake's reading
+    then kept for the running cutoff (_vb_chg: charging while over it).
     Still low, the wake is counted and its reading kept, the next sleep
     twice the last, VBAT_WAKE_MAX at most. One measurement over the line,
     or none (no ADC, a failed read), boots. Under it, it boots too on a
@@ -8674,11 +8738,12 @@ def _vbat_boot():
     cut = _mv(VBAT_CUTOFF) if r is None else r[0]
     if not cut:
         return None
-    lim = cut
+    lim = top = cut
     if woke:
-        lim = min(lim + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
+        lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
         if r is not None and r[4]:
-            lim = min(lim, r[4] + _mv(VBAT_WAKE_LIFT))
+            lim = min(lim, max(r[4] + _mv(VBAT_WAKE_LIFT),
+                               cut + _mv(VBAT_BOOT_RISE)))
     v = v0 = None
     for i in range(VBAT_AGAIN):
         if i:
@@ -8686,6 +8751,8 @@ def _vbat_boot():
             feed()
         x, w = _vbat_read()
         if x is None or w > VBAT_SWING or _mv(x) >= lim:
+            if x is not None and w <= VBAT_SWING and _mv(x) < top:
+                _vb_chg[0] = r[4]        # (the lift: the charger)
             return None
         if v0 is None:
             v0 = x
@@ -8699,7 +8766,7 @@ def _vbat_boot():
         r = (cut, _mv(v), 0, VBAT_WAKE, 0)
         if not woke:
             _diag_write("battery empty %.2f V at boot, sleeping" % v)
-            _vbat_sign(None)
+            _vbat_sign(None, VBAT_SIGN_BOOT, TFT_LIGHT)
     if woke:
         r = (r[0], r[1], r[2] + 1, min(r[3] * 2, VBAT_WAKE_MAX), _mv(v))
     _vbat_sleep(r)
@@ -10497,6 +10564,8 @@ def run():
         except Exception as e:           # (a bug in it never keeps the
             note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
         _vext_on()                       # (a wake kept it off)
+        if _woke():
+            _gps_tx_back()               # (and the UART's TX an input)
         if env is None:
             env = _boot_env(said)
         for r in said:

@@ -631,6 +631,11 @@ home.
   file access (`.env` too: the cutoff and the low wakes so far are in RTC
   memory, the line after the boot-fail count's), the GNSS off, and sleeps
   again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
-  at most), 0.1 V over the wake before (the charger), or on a USB host's
-  SOF frames. A bug in that check is a `bug vbat boot` line, and the
+  at most), 0.1 V over the wake before (the charger; never under the
+  cutoff + 30 mV), or on a USB host's SOF frames. On a wake the UART's
+  TX (idle high) is an input until Vext is on, so it does not drive the
+  unpowered receiver. A charging start (a power-on's rise, a wake's
+  lift) keeps the running cutoff waiting while the cell stays 30 mV over
+  the reading it rose from, until the cell first reads 30 mV over the
+  cutoff. A bug in that check is a `bug vbat boot` line, and the
   logger starts. See `VBAT_CUTOFF` in [setup](setup.md).

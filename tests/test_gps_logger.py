@@ -185,6 +185,7 @@ _freqs = [240000000]
 
 
 _pin_levels = []
+_pin_modes = []                                 # (pin, mode) of each Pin(n, mode)
 
 
 class Pin(object):
@@ -198,6 +199,8 @@ class Pin(object):
             raise ValueError("invalid pin")
         self.n = n
         self._v = 0
+        if a:
+            _pin_modes.append((n, a[0]))
         if "value" in k:
             _pin_levels.append((n, k["value"], _clock[0]))
 
@@ -9578,6 +9581,8 @@ def _vb_reset():
         gl._vb_rise[0] = None
     if hasattr(gl, "_vb_said"):
         gl._vb_said.clear()
+    if hasattr(gl, "_vb_said_held"):
+        gl._vb_said_held[0] = False
 
 
 def _vb_read(uvs):
@@ -10226,7 +10231,10 @@ check("VBAT-RISE-LOAD: the charger's lift of 2026-11-25 (+180 mV at 17 %) holds 
 # each change (_vb_say), one of a kind per VBAT_SAY_GAP (the ones between
 # counted into the next, "(+N more)"), so the flash is written rarely: a
 # whole measured discharge (2026-11-28, 235 min) writes 2 lines, the charge
-# day of 2026-11-28 (plug-in, top, unplug) a few
+# day of 2026-11-28 (plug-in, top, unplug) a few. One that turns the hold
+# from what the last line said is always written: a top-up of 6 min had its
+# unplug ("jump" as the plug-in) only counted, the log's last word "time
+# left held" with the hold ended
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vs_dis = [r_[1] for r_ in json.load(f)["rows"]]
 _vs_saved = (gl.uptime_s, gl._vbat_now, gl._say)
@@ -10252,6 +10260,8 @@ def _vs_run(seq, t0=60000):
 
 try:
     _vs["jump"] = _vs_run([3.70] * 12 + [3.88] * 15 + [3.70] * 5)
+    _vs["topup"] = _vs_run([3.70] * 12 + [3.88] * 6 + [3.70] * 4 + [3.88] * 6
+                           + [3.70] * 3)
     _vs["climb"] = _vs_run([3.515 - 0.0024 * i_ + 0.015 * max(0, min(4, i_ - 19))
                             for i_ in range(70)])
     _vs["over"] = _vs_run(_vr_tail + [3.60 + 0.001 * k_ for k_ in range(75)])
@@ -10280,6 +10290,16 @@ check("VBAT-SAY: a jump the charger made, up and down, in the diag log (how "
                            (2700, "battery hold ended: 3471 mV, under 3474 mV "
                                   "where the lift began")],
       repr((_vs["jump"], _vs["climb"])))
+check("VBAT-SAY: a top-up of 6 min, then again 4 min later: each plug-in and "
+      "unplug in the log within VBAT_SAY_GAP (each turns the hold), so its last "
+      "line is the state, not the plug-in's 'time left held'",
+      [l_ for _, l_ in _vs["topup"]]
+      == ["battery jump up 188 mV, 3.88 V, samples again, time left held",
+          "battery jump down 188 mV, 3.70 V, samples again, hold ended",
+          "battery jump up 188 mV, 3.88 V, samples again, time left held",
+          "battery jump down 188 mV, 3.70 V, samples again, hold ended"]
+      and _vs["topup"][-1][0] - _vs["topup"][0][0] < 2 * gl.VBAT_SAY_GAP,
+      repr(_vs["topup"]))
 check("VBAT-SAY: the hold's hour over on the charger said once; off the top "
       "(the hold ended with it) and no battery start the history again, said",
       _vs["over"] == [(2400, "battery jump up 174 mV, 3.60 V, samples again, "
@@ -13671,10 +13691,16 @@ check("L-5c: ... the last fix 5.5 min before the home WiFi: the stay ends, "
 # the anchor must be within HOME_POS_NEAR of a home position learned from
 # a home stay (HOME_POS_FILE), else the stay ends as L-5; with none
 # learned (a new board) the flip is unconfirmed: the first fix out past
-# STILL_EXIT is no GPS jump to veto, the stay departs
+# STILL_EXIT is no GPS jump to veto, the stay departs. The reboot is run()'s
+# (wifi_reset, wifi_start with a home network: it loads the positions), and
+# a stay proven away that flips home with the WiFi learns there too
+# (_still_active: a usable fix near the anchor), as a board does whose home
+# stays all begin before the home WiFi is up
 _l5d_saved = (gl.HOME_HEARTBEAT, gl.home_in_range,
-              getattr(gl, "HOME_POS_FILE", None))
+              getattr(gl, "HOME_POS_FILE", None), gl._wifi_make, gl.CPU_MHZ,
+              gl.CPU_MHZ_UPLOAD, gl.DEVICE_ID, gl.HOSTNAME)
 _l5d_dir = tempfile.mkdtemp(prefix="gpxlog-l5d-")
+_l5d_sec = None
 _l5d_hp = os.path.join(_l5d_dir, "home_pos")
 _l5d = {}
 
@@ -13701,21 +13727,31 @@ def _l5d_anchor_m():
 try:
     gl.HOME_HEARTBEAT = 3600000
     gl.HOME_POS_FILE = _l5d_hp
-    for kind in ("learned", "new board", "door"):
+    gl._wifi_make = lambda: None         # (wifi_start: no radio)
+    for kind in ("learned", "new board", "door", "late"):
         r = _l5d[kind] = {}
+        if kind == "late":               # (its fixes' seconds given back
+            _l5d_sec = rv_sec[0]         # after: the times stay in a day)
+        if os.path.exists(_l5d_hp):
+            os.remove(_l5d_hp)
         sv_reset(home=kind == "learned")
         gl.wifi["sleep_home"] = False
-        if kind == "learned":
-            # a home stay with fixes, on the home link: its place learned
-            r["home"] = _l5d_stay(0, 11) and gl.log["still"]["home"]
+        if kind in ("learned", "late"):
+            # a home stay with fixes, on the home link: its place learned;
+            # late: proven away (the WiFi down), the home link up after it,
+            # then fixes at home
+            r["home"] = _l5d_stay(0, 11) and gl.log["still"]["home"] == (kind == "learned")
+            if kind == "late":
+                r["unlearned"] = not os.path.exists(_l5d_hp)
+                gl.wifi.update(state="connected", home=True)
             _l5d_stay(0, 12, 60, False)
+            r["home"] = r["home"] and gl.log["still"]["home"]
             if os.path.exists(_l5d_hp):
                 with open(_l5d_hp) as f:
                     r["file"] = [tuple(float(v) for v in x.split())
                                  for x in f.read().splitlines()]
-            gl.wifi_reset()
-            if hasattr(gl, "_home_pos_load"):
-                gl._home_pos_load()
+            gl.wifi_reset()              # the reboot, as run() does it
+            gl.wifi_start({"SSID": "h", "WPA2": "pw", "SSID_HOME": "1"})
             r["loaded"] = gl.wifi.get("home_pos") == r.get("file")
             gl.wifi.update(state="offline", home=False)
             for i in range(1, 221):      # out 2.2 km, the WiFi gone
@@ -13754,12 +13790,18 @@ try:
                         if sv_m(l) > 500 and float(l.split(",")[0]) > 47.5
                         + 400 * M_LAT])
 finally:
-    gl.HOME_HEARTBEAT, gl.home_in_range, gl.HOME_POS_FILE = _l5d_saved
+    (gl.HOME_HEARTBEAT, gl.home_in_range, gl.HOME_POS_FILE, gl._wifi_make,
+     gl.CPU_MHZ, gl.CPU_MHZ_UPLOAD, gl.DEVICE_ID, gl.HOSTNAME) = _l5d_saved
+    gl._set_freq(gl.CPU_MHZ)
+    gl.wifi_reset()
+    gl.up_reset()
     gl.wifi.update(state="offline", home=False)
     shutil.rmtree(_l5d_dir, ignore_errors=True)
+    if _l5d_sec is not None:
+        rv_sec[0] = _l5d_sec
 _r = _l5d["learned"]
 check("L-5d: a home stay on the home link learns its place (HOME_POS_FILE, "
-      "read back after a reboot)",
+      "read back by the reboot's wifi_start)",
       _r.get("home") and len(_r.get("file") or ()) == 1
       and gl._dist(47.5, 19.0, *_r["file"][0]) < 20 and _r.get("loaded"),
       _r)
@@ -13771,6 +13813,14 @@ check("L-5d: an away stay 2.2 km from it, its fix lost 2 min before the "
 check("L-5d: ... and the fixes at home make a home stay there, which "
       "departs as any", _r.get("at") and _r.get("gone")
       and _r.get("way", 0) > 100, _r)
+_r = _l5d["late"]
+check("L-5d: a stay proven away at home, the home WiFi up after it: the flip "
+      "home learns the place at a usable fix near the anchor (_still_active), "
+      "read back by the reboot's wifi_start; the away stay 2.2 km out then ends",
+      _r.get("home") and _r.get("unlearned") and len(_r.get("file") or ()) == 1
+      and gl._dist(47.5, 19.0, *_r["file"][0]) < 20 and _r.get("loaded")
+      and _r.get("left") and _r.get("away")
+      and (_r.get("flip") or ())[:2] == (False, False) and _r.get("far") == 0, _r)
 _r = _l5d["new board"]
 check("L-5d: no home position learned: the flip is unconfirmed, and the "
       "first fixes at home 2.2 km out depart from it (no veto): a home "
@@ -16819,6 +16869,7 @@ else:
         ("bug tft OSError(5)", "bug"),
         ("bug vbat OSError(116)", "bug"),
         ("bug vbat boot RuntimeError('adc')", "bug"),
+        ("bug gps tx OSError(22)", "bug"),
         ("bug keepalive OSError(28)", "bug"),
         ("bug nmea RMC TypeError('x')", "bug"),
         ("bug gps setup TypeError('x')", "bug"),
@@ -32401,6 +32452,7 @@ if _vw_ok:
         gl.wifi_reset = _vw_spy("wifi_reset", _vw_saved[11])
         gl.up_reset = _vw_spy("up_reset", _vw_saved[12])
         gl._rcv.reset = _vw_spy("rcv_reset", _vw_saved[13])
+        gl._rcv.uart.init = lambda *a, **k: _vw_ev.append(("uart_init", k))
 
         def _vw_db():
             _vw_ev.append("diag_boot")
@@ -32443,6 +32495,9 @@ if _vw_ok:
     finally:
         if hasattr(_vc_m, "ADC"):
             del _vc_m.ADC
+        gl._rcv.uart.__dict__.pop("init", None)
+        if hasattr(gl, "_vb_chg"):
+            gl._vb_chg[0] = None
         (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
          gl.ENV_FILE, gl._wdt, gl.DIAG, gl.flush, gl.load_env, gl.log_reset,
          gl.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
@@ -32474,18 +32529,32 @@ check("VBAT-WAKE: run(): a wake that boots turns Vext on, then reads .env, "
       and vw["run_up"][1] == [],
       repr(vw.get("bug") or vw.get("run_up")))
 _vw_imp = {}
+_vw_tx = {}
 if _vw_ok:
     for c_ in (4, 1):
         _reset_cause[0] = c_
         _pin_levels[:] = []
+        _pin_modes[:] = []
         try:
             gl = _reload_logger()
         finally:
             _reset_cause[0] = 1
         _vw_imp[c_] = [lv[1] for lv in _pin_levels if lv[0] == gl.HELTEC_VEXT]
+        _vw_tx[c_] = [m_ for n_, m_ in _pin_modes if n_ == gl._rcv.GPS_TX]
 check("VBAT-WAKE: the import keeps Vext off on a wake from deep sleep (the hold "
       "released at 0), on at a power-on",
       _vw_imp.get(4) == [0] and _vw_imp.get(1) == [1], repr(_vw_imp))
+_vw_ui = [[e for e in (vw.get(k_) or [[]])[0]
+           if e in (("vext", 0), ("vext", 1)) or e[0] == "uart_init"]
+          for k_ in ("run_up", "run_low", "run_pwr")]
+check("VBAT-WAKE: on a wake the UART's TX (GPIO34, idle high) is an input from "
+      "the import, not driving the unpowered UC6580; a wake that boots gives it "
+      "back to the UART (UART.init) right after Vext is on; a power-on keeps the "
+      "UART's, a low wake never takes it back",
+      _vw_ok and "bug" not in vw and _vw_tx.get(4) == [Pin.IN] and _vw_tx.get(1) == []
+      and _vw_ui[0][:2] == [("vext", 1), ("uart_init", {"tx": 34, "rx": 33})]
+      and _vw_ui[1] == [("vext", 0)] and _vw_ui[2] == [("vext", 0)],
+      repr((_vw_tx, _vw_ui)))
 check("VBAT-WAKE: the cut's state follows the boot-fail count's line in RTC "
       "memory (the count kept), its first sleep VBAT_WAKE",
       _vw_ok and "bug" not in vw
@@ -32590,8 +32659,11 @@ check("VBAT-WAKE: RTC memory: main.py and gps_boot read the count before the "
 # machine.mem32, mocked here) moving keeps it running, at boot and while it
 # runs (asked once a measurement); a power-on whose two measurements rise more
 # than the noise (the charger) starts, and the running cutoff then waits while
-# the cell stays over the first; a cutoff's sleep shows the empty battery on
-# the TFT first (not a wake's: Vext off). A wall charger sends no SOF.
+# the cell stays over the first, until the cell first reads the cutoff + 30
+# mV (it waited the whole run: a later discharge slept near the knee); a
+# lift wake never boots under that and waits as a rise does; a cutoff's
+# sleep shows the empty battery on the TFT first (not a wake's: Vext off),
+# at a power-on boot briefly and dim. A wall charger sends no SOF.
 _vu_ok = all(hasattr(gl, n_) for n_ in ("_usb_host", "USB_FRAME_REG", "VBAT_BOOT_RISE",
                                         "_vbat_sign", "VBAT_SIGN"))
 _vu_m = gl.machine
@@ -32729,6 +32801,27 @@ if _vu_ok:
         gl._vb_chg[0] = 2880
         vu["run_chg"] = _vu_ticks(lambda t: 2.95 if t < 200 else 2.90, 400, False)
         gl._vb_chg[0] = None
+        # the charge proven: once on the battery at the cutoff +
+        # VBAT_BOOT_RISE, the next fall under the line is the cell's, asleep
+        # at VBAT_AGAIN measurements (it waited for the rest of the run, down
+        # to 2.91 V, at the knee); at the line itself (3.02 V) it still waits
+        vu["chg_boot"] = _vu_boot(1, [2.88, 2.92], False)[0]
+        vu["chg_over"] = (_vu_ticks(lambda t: 4.10 if t < 100 else 2.95, 300, False),
+                          gl._vb_chg[0])
+        gl._vb_chg[0] = 2880
+        vu["chg_line"] = _vu_ticks(lambda t: 3.02 if t < 100 else 2.95, 300, False)
+        gl._vb_chg[0] = None
+        # a lift wake never under the cutoff + VBAT_BOOT_RISE (2.96 V from a
+        # last wake at 2.85 booted, the running cutoff cut it 5 s on, the
+        # wakes and the backoff lost): it sleeps, counted, its reading kept;
+        # over it it boots with the last wake kept (_vb_chg): the running
+        # cutoff waits while the cell stays 30 mV over it (the load's sag on
+        # the charger), asleep once the charger is gone
+        _vu_lw = b"0\nvbat 3000 2950 1 1200 2850"
+        vu["lift_low"] = (_vu_boot(4, [2.96], False, _vu_lw), RTC.mem)
+        vu["lift_up"] = (_vu_boot(4, [3.05], False, _vu_lw), gl._vb_chg[0])
+        vu["lift_run"] = _vu_ticks(lambda t: 2.97 if t < 200 else 2.86, 400, False)
+        gl._vb_chg[0] = None
         # the sign: a power-on boot's sleep starts the TFT, draws the empty
         # battery at full light for VBAT_SIGN ms, then dark, then the sleep
         _TftSpi.panel.clear()
@@ -32750,8 +32843,11 @@ if _vu_ok:
         # running: the display it has, after the radio; without one none
         _TftSpi.panel.clear()
         gl._tft = _ft
+        _pin_levels[:] = []
         vu["sign_run"] = _vu_ticks(lambda t: 2.90, 120, False)
         vu["sign_run_px"] = _px(_vu_ex + 1, _vu_ey + 10)
+        _vu_bl = [(d_, c_) for n_, d_, c_ in _pin_levels if n_ == gl.HELTEC_TFT_BL]
+        vu["sign_run_bl"] = [(d_, c_ - _vu_bl[-2][1]) for d_, c_ in _vu_bl[-2:]]
         gl._tft = None
         _vu_f = _TftSpi.frames
         vu["sign_none"] = (_vu_ticks(lambda t: 2.90, 120, False)[0], _TftSpi.frames - _vu_f)
@@ -32815,6 +32911,7 @@ if _vu_ok:
         if hasattr(gl, "_vb_chg"):
             gl._vb_chg[0] = None
 _VU_WAKE = gl.VBAT_WAKE * 1000
+_VU_SB = getattr(gl, "VBAT_SIGN_BOOT", -1)
 check("VBAT-USB: _usb_host reads USB_SERIAL_JTAG_FRAM_NUM_REG (0x60038024) twice, "
       "its 11 bits: moving is a host, still none; a read that raises, no ESP32-S3, "
       "no mem32: unknown",
@@ -32863,27 +32960,56 @@ check("VBAT-USB: running after a rise let it start: over the first measurement +
       == [("diag", "battery empty 2.95 V, charging, not sleeping")]
       and len([e for e in vu["run_chg"][1] if e[0] == "diag" and "not sleeping" in e[1]]) == 1,
       repr(vu.get("bug") or vu.get("run_chg")))
+check("VBAT-USB: a charging boot's wait ends once the cell read the cutoff + "
+      "VBAT_BOOT_RISE on the battery: its next fall under the line sleeps at "
+      "VBAT_AGAIN measurements, no 'charging' line; at the line itself it waits",
+      _vu_ok and "bug" not in vu
+      and vu["chg_boot"] == "battery empty 2.88 -> 2.92 V at boot, charging, not sleeping"
+      and vu["chg_over"][1] is None and vu["chg_over"][0][0] is not None
+      and 100 < vu["chg_over"][0][0] <= 100 + 30 + gl.VBAT_CUT_GAP
+      and ("sleep", _VU_WAKE) in vu["chg_over"][0][1]
+      and not [e for e in vu["chg_over"][0][1] if e[0] == "diag" and "not sleeping" in e[1]]
+      and vu["chg_line"][0] is None
+      and ("diag", "battery empty 2.95 V, charging, not sleeping") in vu["chg_line"][1],
+      repr(vu.get("bug") or [vu.get(k) for k in ("chg_boot", "chg_over", "chg_line")]))
+check("VBAT-USB: a lift wake never boots under the cutoff + VBAT_BOOT_RISE (2.96 V "
+      "on a last wake at 2.85 sleeps, counted, its reading kept); over it it boots "
+      "charging from the last wake: the running cutoff waits while the cell is 30 "
+      "mV over it, sleeps once the charger is gone",
+      _vu_ok and "bug" not in vu
+      and vu["lift_low"] == (("slept", [("sleep", 2400000)]), b"0\nvbat 3000 2950 2 2400 2960")
+      and vu["lift_up"] == ((None, []), 2850)
+      and vu["lift_run"][0] is not None
+      and 200 <= vu["lift_run"][0] <= 200 + gl.VBAT_CUT_GAP
+      and [e for e in vu["lift_run"][1] if e[0] == "diag"][:1]
+      == [("diag", "battery empty 2.97 V, charging, not sleeping")],
+      repr(vu.get("bug") or [vu.get(k) for k in ("lift_low", "lift_up", "lift_run")]))
 check("VBAT-USB: a power-on boot's sleep shows the empty battery on the TFT first (a "
-      "red outline, paper inside, the whole panel) at full light for VBAT_SIGN, dark "
-      "before the sleep; a wake's sleep none (Vext off)",
+      "red outline, paper inside, the whole panel) at TFT_LIGHT for VBAT_SIGN_BOOT "
+      "(a brownout reset is a power-on too: not 3 s at full light), dark before "
+      "the sleep; a wake's sleep none (Vext off)",
       _vu_ok and "bug" not in vu and vu["sign_pwr"][0] == "slept"
       and [e[0] for e in vu["sign_pwr"][1]] == ["diag", "sleep"]
       and vu["sign_px"] == (_RED_C, _PAPER_C, _RED_C, _PAPER_C, 160 * 80)
-      and vu["sign_bl"][0] == [(65535, vu["sign_bl"][0][0][1]),
-                               (0, vu["sign_bl"][0][0][1] + gl.VBAT_SIGN)]
-      and vu["sign_bl"][1] >= gl.VBAT_SIGN
+      and _VU_SB == 1000
+      and vu["sign_bl"][0] == [(gl.TFT_LIGHT * 65535 // 100, vu["sign_bl"][0][0][1]),
+                               (0, vu["sign_bl"][0][0][1] + _VU_SB)]
+      and vu["sign_bl"][1] >= _VU_SB
       and vu["sign_wake"] == ("slept", 0),
       repr(vu.get("bug") or [vu.get(k) for k in ("sign_pwr", "sign_px", "sign_bl",
                                                  "sign_wake")]))
-check("VBAT-USB: the running cutoff shows it on its display after the radio, none "
-      "without one; an old gps_tft or a dead bus sleep all the same",
+check("VBAT-USB: the running cutoff shows it on its display after the radio, at "
+      "full light for VBAT_SIGN, none without one; an old gps_tft or a dead bus "
+      "sleep all the same",
       _vu_ok and "bug" not in vu and vu["sign_run"][0] is not None
       and vu["sign_run_px"] == _RED_C
+      and vu["sign_run_bl"] == [(65535, 0), (0, gl.VBAT_SIGN)]
       and [e[0] for e in vu["sign_run"][1]][-2:] == ["wifi_stop", "sleep"]
       and vu["sign_none"][0] is not None and vu["sign_none"][1] == 0
       and vu["sign_old"] == "slept" and vu["sign_dead"] == "slept",
       repr(vu.get("bug") or [vu.get(k) for k in ("sign_run", "sign_run_px", "sign_none",
-                                                 "sign_old", "sign_dead")]))
+                                                 "sign_run_bl", "sign_old",
+                                                 "sign_dead")]))
 check("VBAT-USB: run(): a power-on low on a USB host starts, its line after .env "
       "is read, before the boot line",
       _vu_ok and "bug" not in vu
