@@ -174,6 +174,12 @@ VBAT_RISE_HOLD = 3600                    # s without a time left after it
                                          # was before the lift (a charger
                                          # holds it over that, a load step
                                          # is gone in minutes)
+VBAT_SAY_GAP = 600                       # s between diag lines of one kind
+                                         # of the time left's state (_vb_say:
+                                         # the hold, a jump, the history again;
+                                         # the ones between counted into the
+                                         # next: off the top on USB at rest
+                                         # can flap a sample in two)
 VBAT_JUMP_MV = 45                        # mV off the last samples' median (their
                                          # per cent back on VBAT_OCV, _vbat_mv)
                                          # that are the charger, not noise. In
@@ -8249,6 +8255,24 @@ _vb_rise = [None, 0]                     # uptime s of the charger's last
 _vb_jump = [0, None]                     # samples in a row that jumped (over
                                          # VBAT_JUMP_MV off _vb_ref), the last
                                          # one's uptime
+_vb_said = {}                            # _vb_say's kind: [uptime s said, lines
+                                         # not said since]
+
+def _vb_say(line, t):
+    """A change of the time left's state in the diag log (in the field the
+    hold, the jumps and the history started again were seen only as a
+    vbat_left_s gone): one line of a kind (its second word) per
+    VBAT_SAY_GAP, the ones between counted into the next. Only on a change,
+    so a few writes a charge."""
+    k = line.split(" ", 2)[1].rstrip(",")
+    s = _vb_said.get(k)
+    if s is not None and t - s[0] < VBAT_SAY_GAP:
+        s[1] += 1
+        return
+    n = s[1] if s is not None else 0
+    _vb_said[k] = [t, 0]
+    _say(line + (" (+%d more)" % n if n else ""))
+
 def vbat_tick(now):
     """Every VBAT_EVERY s a sample of what is left, and _vbat_fit once (the
     display asks every TFT_STATE). No battery starts the history again, so
@@ -8262,7 +8286,9 @@ def vbat_tick(now):
     time). First the cutoff: VBAT_AGAIN measurements in a row on the
     battery under VBAT_CUTOFF sleep (_vbat_cut; _vbat measures every 30
     s, VBAT_CUT_GAP after a low one), unless _vbat_kept, asked once a
-    measurement (its reason said once a run of them)."""
+    measurement (its reason said once a run of them). Each change of the
+    state in the diag log (_vb_say): the hold set and ended, a jump, one
+    down let go under VBAT_KNEE, the history started again."""
     _vbat()
     n = _vb_low[0] if VBAT_CUTOFF else 0
     if n < VBAT_AGAIN:
@@ -8281,12 +8307,22 @@ def vbat_tick(now):
     if last is not None and t - last < VBAT_EVERY:
         return
     p = _vbat_now()
+    held = _vb_rise[0] is not None
     if p is None:
+        if _vb_hist or held:
+            _vb_say("battery none, samples again%s"
+                    % (", hold ended" if held else ""), t)
         del _vb_hist[:]
         _vb_jump[0], _vb_jump[1] = 0, None
         _vb_left[0] = None
         _vb_rise[0] = None
         return
+    if held and t - _vb_rise[0] >= VBAT_RISE_HOLD:
+        # (over: _vbat_fit and the climb went by its age already; ended
+        # here, it is said once)
+        _vb_rise[0] = None
+        held = False
+        _vb_say("battery hold ended after %d min" % (VBAT_RISE_HOLD // 60), t)
     if p < 99 and _vb_hist and _vb_hist[-1][1] >= 99:
         # off the top: everything from VBAT_OCV[0] up reads 100 %, the
         # charger's plateau and a full cell just off it alike, so the unplug
@@ -8298,21 +8334,31 @@ def vbat_tick(now):
         del _vb_hist[:]
         _vb_jump[0], _vb_jump[1] = 0, None
         _vb_rise[0] = None
+        _vb_say("battery off the top %.2f V, samples again%s"
+                % (_vbat_v(p), ", hold ended" if held else ""), t)
+        held = False
     r = _vb_ref() if _vb_hist else None
-    if (r is not None and abs(_vbat_mv(p) - _vbat_mv(r)) > VBAT_JUMP_MV
-            and (p > r or r > VBAT_KNEE)):
-        # (down at the knee is the cell: under VBAT_KNEE it falls 40-100
+    d = _vbat_mv(p) - _vbat_mv(r) if r is not None else 0
+    if d < -VBAT_JUMP_MV and r <= VBAT_KNEE:
+        # down at the knee is the cell: under VBAT_KNEE it falls 40-100
         # mV a minute, and a point is 16-105 mV, so a sample's whole per
         # cent is up to 52 mV off; read as the unplug, the samples started
         # again and the time left was gone in the last 5 min. No charger
-        # takes the voltage down; one put on lifts it, a jump up still)
+        # takes the voltage down; one put on lifts it, a jump up still
+        _vb_say("battery knee %.2f V, a jump down %d mV kept: the cell's fall"
+                % (_vbat_v(p), -d), t)
+    elif abs(d) > VBAT_JUMP_MV:
         _vb_jump[0] += 1
         _vb_jump[1] = t
         if _vb_jump[0] < VBAT_AGAIN:
             return
         del _vb_hist[:]
-        _vb_rise[0] = t if p > r else None   # put on the charger, or off it
+        _vb_rise[0] = t if d > 0 else None   # put on the charger, or off it
         _vb_rise[1] = _vbat_mv(r)
+        _vb_say("battery jump %s %d mV, %.2f V, samples again%s" % (
+            "up" if d > 0 else "down", abs(d), _vbat_v(p),
+            ", time left held" if d > 0 else ", hold ended" if held else ""), t)
+        held = d > 0
     _vb_jump[0], _vb_jump[1] = 0, None
     _vb_hist.append((t, p))
     if len(_vb_hist) > VBAT_HIST:
@@ -8321,15 +8367,20 @@ def vbat_tick(now):
     m = [_vbat_mv(x) for _, x in _vb_hist[-2 * k:]]
     if len(m) == 2 * k and sum(m[k:]) - sum(m[:k]) >= VBAT_RISE_MV * k:
         b = sum(m[:k]) // k              # topped up, under VBAT_JUMP_MV
-        if _vb_rise[0] is not None and t - _vb_rise[0] < VBAT_RISE_HOLD:
+        if held:
             b = min(b, _vb_rise[1])      # (the same lift still climbing)
+        else:
+            _vb_say("battery rise %d mV, %.2f V, time left held"
+                    % ((sum(m[k:]) - sum(m[:k])) // k, _vbat_v(p)), t)
         _vb_rise[0], _vb_rise[1] = t, b
-    elif _vb_rise[0] is not None and sum(m[-k:]) < _vb_rise[1] * len(m[-k:]):
+    elif held and sum(m[-k:]) < _vb_rise[1] * len(m[-k:]):
         # under where it was before the lift: no charger. A settling after
         # a top-up falls 2-3 points itself (VBAT_DROP would end the hold
         # there), but the charger holds it over its start (on USB at rest
         # 4.06-4.07 V); a load's step up is gone at the cell's fall
         _vb_rise[0] = None
+        _vb_say("battery hold ended: %d mV, under %d mV where the lift began"
+                % (sum(m[-k:]) // len(m[-k:]), _vb_rise[1]), t)
     _vb_left[0] = _vbat_fit()
 
 def _mv(v):

@@ -9575,6 +9575,8 @@ def _vb_reset():
         gl._vb_jump[:] = [0, None]
     if hasattr(gl, "_vb_rise"):
         gl._vb_rise[0] = None
+    if hasattr(gl, "_vb_said"):
+        gl._vb_said.clear()
 
 
 def _vb_read(uvs):
@@ -10108,6 +10110,95 @@ check("VBAT-RISE-LOAD: the charger's lift of 2026-11-25 (+180 mV at 17 %) holds 
       _vr_ch[0][0] is None and _vr_ch[1][0] == 60000 + 60 * 40
       and all(r_ == _vr_ch[1][0] and l_ is None for r_, l_ in _vr_ch[1:]),
       repr((_vr_ch[:3], _vr_ch[-1])))
+
+# VBAT-SAY: the time left's state in the diag log. In the field only V and
+# its spread were there: the charger's hold set or ended, a jump, one down
+# let go under VBAT_KNEE, the history started again off the top or without
+# a battery were all a vbat_left_s gone, the reason not written. Now a line
+# each change (_vb_say), one of a kind per VBAT_SAY_GAP (the ones between
+# counted into the next, "(+N more)"), so the flash is written rarely: a
+# whole measured discharge (2026-11-28, 235 min) writes 2 lines, the charge
+# day of 2026-11-28 (plug-in, top, unplug) a few
+with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
+    _vs_dis = [r_[1] for r_ in json.load(f)["rows"]]
+_vs_saved = (gl.uptime_s, gl._vbat_now, gl._say)
+_vs_up = [0]
+_vs_said = []
+gl.uptime_s = lambda now=None: _vs_up[0]
+gl._say = lambda l: _vs_said.append((_vs_up[0], l))
+_vs = {}
+
+
+def _vs_run(seq, t0=60000):
+    """seq's volts (None: no battery) through vbat_tick a minute apart from
+    t0 s: [(uptime s, line)] said."""
+    _vb_reset()
+    del _vs_said[:]
+    for i_, v_ in enumerate(seq):
+        _vs_up[0] = t0 + 60 * i_
+        gl._vbat_now = (lambda: None) if v_ is None else (
+            lambda v_=round(v_, 3): gl._vbat_pct(v_))
+        gl.vbat_tick(0)
+    return [(t_ - t0, l_) for t_, l_ in _vs_said]
+
+
+try:
+    _vs["jump"] = _vs_run([3.70] * 12 + [3.88] * 15 + [3.70] * 5)
+    _vs["climb"] = _vs_run([3.515 - 0.0024 * i_ + 0.015 * max(0, min(4, i_ - 19))
+                            for i_ in range(70)])
+    _vs["over"] = _vs_run(_vr_tail + [3.60 + 0.001 * k_ for k_ in range(75)])
+    _vs["top"] = _vs_run([3.80 - 0.0024 * k_ for k_ in range(20)] + [4.12] * 10
+                         + [4.00 - 0.005 * k_ for k_ in range(5)])
+    _vs["none"] = _vs_run([3.70] * 5 + [None] * 3 + [3.70] * 2 + [None])
+    _vs["none_more"] = getattr(gl, "_vb_said", {}).get("none")
+    _vs["flap"] = _vs_run([4.08, 4.05] * 15)
+    _vs["flap_more"] = getattr(gl, "_vb_said", {}).get("off")
+    _vs["dis"] = _vs_run(_vs_dis)
+    _vs["dis_left"] = gl._vbat_left()
+    _vs["day"] = _vs_run([r_[1] for r_ in _vh_rows + _vh_more])
+finally:
+    gl.uptime_s, gl._vbat_now, gl._say = _vs_saved
+    _vb_reset()
+_vs_n = [1 + int((re.search(r"\(\+(\d+) more\)$", l_) or [0, 0])[1])
+         for _, l_ in _vs["flap"]]
+check("VBAT-SAY: a jump the charger made, up and down, in the diag log (how "
+      "far, where, the hold set and ended); a rise that sets the hold and its "
+      "end under where the lift began",
+      _vs["jump"] == [(780, "battery jump up 188 mV, 3.88 V, samples again, "
+                            "time left held"),
+                      (1680, "battery jump down 188 mV, 3.70 V, samples again, "
+                             "hold ended")]
+      and _vs["climb"] == [(1500, "battery rise 36 mV, 3.51 V, time left held"),
+                           (2700, "battery hold ended: 3471 mV, under 3474 mV "
+                                  "where the lift began")],
+      repr((_vs["jump"], _vs["climb"])))
+check("VBAT-SAY: the hold's hour over on the charger said once; off the top "
+      "(the hold ended with it) and no battery start the history again, said",
+      _vs["over"] == [(2400, "battery jump up 174 mV, 3.60 V, samples again, "
+                             "time left held"),
+                      (6000, "battery hold ended after 60 min")]
+      and _vs["top"] == [(1260, "battery jump up 322 mV, 4.08 V, samples again, "
+                                "time left held"),
+                         (1800, "battery off the top 4.00 V, samples again, "
+                                "hold ended")]
+      and _vs["none"] == [(300, "battery none, samples again")]
+      and _vs["none_more"] is not None and _vs["none_more"][1] == 1,
+      repr((_vs["over"], _vs["top"], _vs["none"], _vs["none_more"])))
+check("VBAT-SAY: the measured discharge of 2026-11-28 writes 2 lines (off the "
+      "top, a jump down let go under VBAT_KNEE, the time left kept to the end), "
+      "the charge day 1; off the top flapping on USB a line per VBAT_SAY_GAP, "
+      "the 15 counted",
+      len(_vs["dis"]) == 2 and _vs["dis"][0][1].startswith("battery off the top ")
+      and re.match(r"battery knee 3\.\d\d V, a jump down \d+ mV kept: the "
+                   r"cell's fall$", _vs["dis"][1][1]) is not None
+      and _vs["dis_left"] is not None
+      and _vs["day"] == [(2760, "battery off the top 4.05 V, samples again")]
+      and len(_vs["flap"]) == 3
+      and all(b_[0] - a_[0] >= gl.VBAT_SAY_GAP
+              for a_, b_ in zip(_vs["flap"], _vs["flap"][1:]))
+      and _vs["flap_more"] is not None
+      and sum(_vs_n) + _vs["flap_more"][1] == 15,
+      repr((_vs["dis"], _vs["dis_left"], _vs["day"], _vs["flap"], _vs["flap_more"])))
 
 # VBAT-FLAT: where the cell holds out, 3.56 -> 3.40 V at the measured 2.4
 # mV/min, a point is 4-5 mV: 4 points (the jump's old size) were 16 mV, under
@@ -16441,6 +16532,18 @@ else:
         ("battery empty 2.88 -> 2.92 V at boot, charging, not sleeping", "batt"),
         ("battery empty 2.90 V, on USB, not sleeping", "batt"),
         ("battery empty 2.95 V, charging, not sleeping", "batt"),
+        ("battery jump up 188 mV, 3.88 V, samples again, time left held", "bstat"),
+        ("battery jump down 188 mV, 3.70 V, samples again, hold ended "
+         "(+2 more)", "bstat"),
+        ("battery rise 36 mV, 3.51 V, time left held", "bstat"),
+        ("battery hold ended: 3471 mV, under 3474 mV where the lift began",
+         "bstat"),
+        ("battery hold ended after 60 min", "bstat"),
+        ("battery off the top 4.05 V, samples again", "bstat"),
+        ("battery off the top 4.00 V, samples again, hold ended", "bstat"),
+        ("battery none, samples again, hold ended", "bstat"),
+        ("battery knee 3.27 V, a jump down 46 mV kept: the cell's fall",
+         "bstat"),
         ("upload API_KEY in .env: a space, control or non-ASCII character",
          "env"),
         ("upload GEO_URL in .env: not http(s)://host[:port][/path]", "env"),
