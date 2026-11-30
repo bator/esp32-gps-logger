@@ -627,9 +627,12 @@ home.
   write a status line, turn the GNSS's rail off and deep-sleep for 10
   minutes. On 2026-11-28 the cell went on 3.00 -> 2.83 V in 2 minutes,
   then the board power-on booted 42 times in a minute, each boot writing
-  the flash at brownout voltage. A wake measures before any other init or
-  file access (`.env` too: the cutoff and the low wakes so far are in RTC
-  memory, the line after the boot-fail count's), the GNSS off, and sleeps
+  the flash at brownout voltage. A wake measures before the logger's
+  other init and before it touches any file (`.env` too: the cutoff and
+  the low wakes so far are in RTC memory, the line after the boot-fail
+  count's; before the import `gps_boot` only reads `/ota.pending` and
+  stats the modules an OTA set aside, writing only after an OTA, as at
+  every boot), the GNSS off, and sleeps
   again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
   at most), 0.1 V over the wake before (the charger; never under the
   cutoff + 30 mV), or on a USB host's SOF frames. On a wake the UART's

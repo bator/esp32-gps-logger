@@ -179,8 +179,9 @@ VBAT_SAY_GAP = 600                       # s between diag lines of one kind
                                          # of the time left's state (_vb_say:
                                          # the hold, a jump, the history again;
                                          # the ones between counted into the
-                                         # next: off the top on USB at rest
-                                         # can flap a sample in two)
+                                         # next, the last said once it is
+                                         # over, _vb_flush: off the top on USB
+                                         # at rest can flap a sample in two)
 VBAT_JUMP_MV = 45                        # mV off the last samples' median (their
                                          # per cent back on VBAT_OCV, _vbat_mv)
                                          # that are the charger, not noise. In
@@ -315,10 +316,22 @@ Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 # may fault, which no except catches); not tried on the board yet.
 USB_FRAME_REG = 0x60038024               # USB_SERIAL_JTAG_FRAM_NUM_REG
 USB_FRAME_GAP = 3                        # ms between its two reads (3 SOFs)
-try:
-    _USB_SOF = sys.platform == "esp32" and "ESP32S3" in os.uname().machine
-except Exception:
-    _USB_SOF = False
+
+def _usb_sof_chip():
+    """Whether USB_FRAME_REG is there to read: MicroPython on an ESP32-S3.
+    os.uname().machine is "<board> with <MCU>" (extmod/modos.c), the MCU
+    "ESP32S3" in boards/GPS_LOGGER_S3, "ESP32-S3" in MicroPython 1.29's
+    ESP32_GENERIC_S3 and "ESP32-S3-FN8" and the like in others (the S3 in
+    the board's name alone took those; a board named so with another MCU
+    would have been read: the C3 and C6 have the controller elsewhere, the
+    ESP32 and the S2 none). Never raises."""
+    try:
+        return sys.platform == "esp32" and os.uname().machine.rsplit(
+            " with ", 1)[-1].replace("-", "").startswith("ESP32S3")
+    except Exception:
+        return False
+
+_USB_SOF = _usb_sof_chip()
 
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes
 # in st. It writes diag lines and feeds the watchdog through what is bound here.
@@ -8432,7 +8445,8 @@ _vb_jump = [0, None]                     # samples in a row that jumped (over
                                          # VBAT_JUMP_MV off _vb_ref), the last
                                          # one's uptime
 _vb_said = {}                            # _vb_say's kind: [uptime s said, lines
-                                         # not said since]
+                                         # not said since, the last of them or
+                                         # None, its uptime s]
 _vb_said_held = [False]                  # the hold as the last line said it
 
 def _vb_say(line, t, held):
@@ -8443,17 +8457,40 @@ def _vb_say(line, t, held):
     that turns the hold (held: the time left held after it) from what the
     last line said, so the log's last word is the state (a top-up of 6 min:
     its unplug, "jump" as the plug-in, was only counted, the line before it
-    saying held). Only on a change, so a few writes a charge."""
+    saying held). One only counted is kept and said once its gap is over
+    (_vb_flush) unless the next of its kind comes first: one counted with
+    none after it was never said (the discharge of 2026-11-28: its last
+    knee, 3.00 V, only counted, the log's last word the knee at 3.27 V
+    before it). Only on a change, so a few writes a charge."""
     k = line.split(" ", 2)[1].rstrip(",")
     s = _vb_said.get(k)
     if (s is not None and t - s[0] < VBAT_SAY_GAP
             and held == _vb_said_held[0]):
         s[1] += 1
+        s[2], s[3] = line, t
         return
     n = s[1] if s is not None else 0
-    _vb_said[k] = [t, 0]
+    if s is not None:
+        s[2] = None                      # (this one says it, counted)
+    _vb_flush(t, True)                   # (the kept ones came before it)
+    _vb_said[k] = [t, 0, None, 0]
     _vb_said_held[0] = held
     _say(line + (" (+%d more)" % n if n else ""))
+
+def _vb_flush(t, now=False):
+    """The lines _vb_say kept (counted, none of their kind after them) said,
+    in the order they came, once the gap of one of them is over (now: at
+    once, before a line said or the cutoff's sleep); all of them, so the
+    log keeps that order and its last line is the last change."""
+    p = sorted((s[3], k) for k, s in _vb_said.items() if s[2] is not None)
+    if not p or not (now or [1 for _, k in p
+                             if t - _vb_said[k][0] >= VBAT_SAY_GAP]):
+        return
+    for _, k in p:
+        s = _vb_said[k]
+        n = s[1] - 1                     # (the others counted with it)
+        _say(s[2] + (" (+%d more)" % n if n else ""))
+        _vb_said[k] = [t, 0, None, 0]
 
 def vbat_tick(now):
     """Every VBAT_EVERY s a sample of what is left, and _vbat_fit once (the
@@ -8488,6 +8525,12 @@ def vbat_tick(now):
         _vb_hist[-1][0] if _vb_hist else None)
     if last is not None and t - last < VBAT_EVERY:
         return
+    _vb_sample(t)
+    _vb_flush(t)                         # (a line kept, its gap over)
+
+def _vb_sample(t):
+    """vbat_tick's sample at uptime t s: the history, the jumps, the hold,
+    the time left."""
     p = _vbat_now()
     held = _vb_rise[0] is not None
     if p is None:
@@ -8681,23 +8724,32 @@ def _vbat_cut(v):
     simulated). A close that failed (False, or what it raised) is in that
     line with the batch's lines the sleep loses (the write's own error
     line, one per WERR_EVERY, need not be there, and says nothing of the
-    sleep); it raises nothing: the board sleeps all the same."""
-    try:
-        sl = log["still"]
-        if not sl["active"]:
+    sleep); it raises nothing: the board sleeps all the same. A drop at
+    home that raised (_hold_drop, _still_held: a line it cannot read) is
+    in that line too (`hold release failed`), the hold let go all the same:
+    the rest is written. The time left's lines _vb_say kept go first."""
+    rel = None
+    sl = log.get("still")                # (None: no log yet, nothing held)
+    if sl is not None and not sl["active"]:
+        try:
             if sl["last_home"] and at_home():
                 _hold_drop(sl, _still_held(sl))
-            sl.update(win_at=None, prev=None, hold_tc=None)
-    except Exception:
-        pass                             # (no log yet: nothing held)
+        except Exception as e:
+            rel = e
+        sl.update(win_at=None, prev=None, hold_tc=None)
     try:
         ok = _close_file()
     except Exception as e:
         ok = e
     n = len(log.get("batch") or ())     # (RAM: gone asleep)
+    try:
+        _vb_flush(uptime_s(), True)
+    except Exception:
+        pass                             # (the diag writes never raise)
     _diag_final()
-    _diag_write("battery empty %.2f V, sleeping%s%s" % (
-        v, "" if ok is True else ", close failed" + (
+    _diag_write("battery empty %.2f V, sleeping%s%s%s" % (
+        v, "" if rel is None else ", hold release failed %r" % (rel,),
+        "" if ok is True else ", close failed" + (
             "" if ok is False else " %r" % (ok,)),
         ", %d lines lost" % n if n else ""))
     try:

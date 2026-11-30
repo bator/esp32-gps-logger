@@ -10230,11 +10230,15 @@ check("VBAT-RISE-LOAD: the charger's lift of 2026-11-25 (+180 mV at 17 %) holds 
 # a battery were all a vbat_left_s gone, the reason not written. Now a line
 # each change (_vb_say), one of a kind per VBAT_SAY_GAP (the ones between
 # counted into the next, "(+N more)"), so the flash is written rarely: a
-# whole measured discharge (2026-11-28, 235 min) writes 2 lines, the charge
+# whole measured discharge (2026-11-28, 235 min) writes 3 lines, the charge
 # day of 2026-11-28 (plug-in, top, unplug) a few. One that turns the hold
 # from what the last line said is always written: a top-up of 6 min had its
 # unplug ("jump" as the plug-in) only counted, the log's last word "time
-# left held" with the hold ended
+# left held" with the hold ended. One counted with none of its kind after it
+# is said once its gap is over, the ones kept before a line said first: it
+# was never said (the discharge's last knee, 3.00 V; no battery again 5 min
+# after the last, the log's last word the line before it). The figures are
+# the inputs' (V on VBAT_OCV, back in mV: _vbat_mv), not the output's
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vs_dis = [r_[1] for r_ in json.load(f)["rows"]]
 _vs_saved = (gl.uptime_s, gl._vbat_now, gl._say)
@@ -10258,75 +10262,165 @@ def _vs_run(seq, t0=60000):
     return [(t_ - t0, l_) for t_, l_ in _vs_said]
 
 
+def _vs_mv(v):
+    """v V as a sample keeps it (its per cent) back in mV, as a jump is
+    measured."""
+    return gl._vbat_mv(gl._vbat_pct(round(v, 3)))
+
+
+def _vs_v(v):
+    """v V as a line says it (its per cent on VBAT_OCV)."""
+    return "%.2f" % gl._vbat_v(gl._vbat_pct(round(v, 3)))
+
+
+def _vs_off(seq, t, again=None, since=0):
+    """The mV seq's sample at t s is off the median of the kept ones before
+    the first of again (VBAT_AGAIN; a knee's: 1) off in a row, up to 3 of
+    them from since (the history started again there)."""
+    i_ = t // 60
+    j_ = i_ - (gl.VBAT_AGAIN if again is None else again) + 1
+    r_ = sorted(_vs_mv(x_) for x_ in seq[max(since, j_ - 3):j_])
+    return _vs_mv(seq[i_]) - (r_[1] if len(r_) == 3 else r_[-1])
+
+
+def _vs_knees(seq, since):
+    """[(t s, its line)] of seq's samples from since on (none started the
+    history again) a jump down under VBAT_KNEE: off the median of the 3
+    before by more than VBAT_JUMP_MV, that median at VBAT_KNEE or under."""
+    p_ = [gl._vbat_pct(round(x_, 3)) for x_ in seq]
+    out_ = []
+    for i_ in range(since + 3, len(seq)):
+        d_ = _vs_off(seq, 60 * i_, again=1, since=since)
+        if d_ < -gl.VBAT_JUMP_MV and sorted(p_[i_ - 3:i_])[1] <= gl.VBAT_KNEE:
+            out_.append((60 * i_, "battery knee %s V, a jump down %d mV kept: "
+                         "the cell's fall" % (_vs_v(seq[i_]), -d_)))
+    return out_
+
+
+def _vs_rise(seq, t):
+    """At t s of seq (no history started again before): (the mean's rise of
+    the last VBAT_RISE_N over the VBAT_RISE_N before them, the mean of the
+    last VBAT_RISE_N, the lowest mean before a rise up to t: where the lift
+    began), all in mV."""
+    k_ = gl.VBAT_RISE_N
+    m_ = [_vs_mv(x_) for x_ in seq[:t // 60 + 1]]
+    base_ = None
+    for i_ in range(2 * k_, len(m_) + 1):
+        w_ = m_[i_ - 2 * k_:i_]
+        if sum(w_[k_:]) - sum(w_[:k_]) >= gl.VBAT_RISE_MV * k_:
+            b_ = sum(w_[:k_]) // k_
+            base_ = b_ if base_ is None else min(base_, b_)
+    w_ = m_[-2 * k_:]
+    return (sum(w_[k_:]) - sum(w_[:k_])) // k_, sum(w_[k_:]) // k_, base_
+
+
+_vs_seq = {
+    "jump": [3.70] * 12 + [3.88] * 15 + [3.70] * 5,
+    "topup": [3.70] * 12 + [3.88] * 6 + [3.70] * 4 + [3.88] * 6 + [3.70] * 3,
+    "climb": [3.515 - 0.0024 * i_ + 0.015 * max(0, min(4, i_ - 19))
+              for i_ in range(70)],
+    "over": _vr_tail + [3.60 + 0.001 * k_ for k_ in range(75)],
+    "top": [3.80 - 0.0024 * k_ for k_ in range(20)] + [4.12] * 10
+           + [4.00 - 0.005 * k_ for k_ in range(5)],
+    "none_end": [3.70] * 5 + [None] * 3 + [3.70] * 2 + [None] + [3.70] * 6,
+    "none_then": [3.70] * 5 + [None] * 3 + [3.70] * 2 + [None] + [3.70] * 2
+                 + [3.88] * 2,
+    "day": [r_[1] for r_ in _vh_rows + _vh_more],
+}
 try:
-    _vs["jump"] = _vs_run([3.70] * 12 + [3.88] * 15 + [3.70] * 5)
-    _vs["topup"] = _vs_run([3.70] * 12 + [3.88] * 6 + [3.70] * 4 + [3.88] * 6
-                           + [3.70] * 3)
-    _vs["climb"] = _vs_run([3.515 - 0.0024 * i_ + 0.015 * max(0, min(4, i_ - 19))
-                            for i_ in range(70)])
-    _vs["over"] = _vs_run(_vr_tail + [3.60 + 0.001 * k_ for k_ in range(75)])
-    _vs["top"] = _vs_run([3.80 - 0.0024 * k_ for k_ in range(20)] + [4.12] * 10
-                         + [4.00 - 0.005 * k_ for k_ in range(5)])
+    for k_ in ("jump", "topup", "climb", "over", "top"):
+        _vs[k_] = _vs_run(_vs_seq[k_])
     _vs["none"] = _vs_run([3.70] * 5 + [None] * 3 + [3.70] * 2 + [None])
     _vs["none_more"] = getattr(gl, "_vb_said", {}).get("none")
     _vs["flap"] = _vs_run([4.08, 4.05] * 15)
     _vs["flap_more"] = getattr(gl, "_vb_said", {}).get("off")
     _vs["dis"] = _vs_run(_vs_dis)
     _vs["dis_left"] = gl._vbat_left()
-    _vs["day"] = _vs_run([r_[1] for r_ in _vh_rows + _vh_more])
+    _vs["day"] = _vs_run(_vs_seq["day"])
+    _vs["none_end"] = _vs_run(_vs_seq["none_end"])
+    _vs["none_then"] = _vs_run(_vs_seq["none_then"])
 finally:
     gl.uptime_s, gl._vbat_now, gl._say = _vs_saved
     _vb_reset()
 _vs_n = [1 + int((re.search(r"\(\+(\d+) more\)$", l_) or [0, 0])[1])
          for _, l_ in _vs["flap"]]
+_vs_s = _vs_seq
+_vs_c = _vs_rise(_vs_s["climb"], 1500)
+_vs_ce = _vs_rise(_vs_s["climb"], 2700)
 check("VBAT-SAY: a jump the charger made, up and down, in the diag log (how "
       "far, where, the hold set and ended); a rise that sets the hold and its "
       "end under where the lift began",
-      _vs["jump"] == [(780, "battery jump up 188 mV, 3.88 V, samples again, "
-                            "time left held"),
-                      (1680, "battery jump down 188 mV, 3.70 V, samples again, "
-                             "hold ended")]
-      and _vs["climb"] == [(1500, "battery rise 36 mV, 3.51 V, time left held"),
-                           (2700, "battery hold ended: 3471 mV, under 3474 mV "
-                                  "where the lift began")],
-      repr((_vs["jump"], _vs["climb"])))
+      _vs["jump"] == [(780, "battery jump up %d mV, %s V, samples again, "
+                            "time left held" % (_vs_off(_vs_s["jump"], 780),
+                                                _vs_v(3.88))),
+                      (1680, "battery jump down %d mV, %s V, samples again, "
+                             "hold ended" % (-_vs_off(_vs_s["jump"], 1680, since=13),
+                                             _vs_v(3.70)))]
+      and _vs["climb"] == [(1500, "battery rise %d mV, %s V, time left held"
+                            % (_vs_c[0], _vs_v(_vs_s["climb"][25]))),
+                           (2700, "battery hold ended: %d mV, under %d mV "
+                                  "where the lift began" % _vs_ce[1:])]
+      and _vs_c[0] >= gl.VBAT_RISE_MV and _vs_ce[1] < _vs_ce[2],
+      repr((_vs["jump"], _vs["climb"], _vs_c, _vs_ce)))
+_vs_tu = [(780, "up", 0), (1140, "down", 13), (1380, "up", 19), (1740, "down", 23)]
 check("VBAT-SAY: a top-up of 6 min, then again 4 min later: each plug-in and "
       "unplug in the log within VBAT_SAY_GAP (each turns the hold), so its last "
       "line is the state, not the plug-in's 'time left held'",
-      [l_ for _, l_ in _vs["topup"]]
-      == ["battery jump up 188 mV, 3.88 V, samples again, time left held",
-          "battery jump down 188 mV, 3.70 V, samples again, hold ended",
-          "battery jump up 188 mV, 3.88 V, samples again, time left held",
-          "battery jump down 188 mV, 3.70 V, samples again, hold ended"]
+      _vs["topup"] == [(t_, "battery jump %s %d mV, %s V, samples again, %s" % (
+          w_, abs(_vs_off(_vs_s["topup"], t_, since=n_)),
+          _vs_v(_vs_s["topup"][t_ // 60]),
+          "time left held" if w_ == "up" else "hold ended")) for t_, w_, n_ in _vs_tu]
       and _vs["topup"][-1][0] - _vs["topup"][0][0] < 2 * gl.VBAT_SAY_GAP,
       repr(_vs["topup"]))
 check("VBAT-SAY: the hold's hour over on the charger said once; off the top "
       "(the hold ended with it) and no battery start the history again, said",
-      _vs["over"] == [(2400, "battery jump up 174 mV, 3.60 V, samples again, "
-                             "time left held"),
-                      (6000, "battery hold ended after 60 min")]
-      and _vs["top"] == [(1260, "battery jump up 322 mV, 4.08 V, samples again, "
-                                "time left held"),
-                         (1800, "battery off the top 4.00 V, samples again, "
-                                "hold ended")]
+      _vs["over"] == [(2400, "battery jump up %d mV, %s V, samples again, "
+                             "time left held" % (_vs_off(_vs_s["over"], 2400),
+                                                 _vs_v(_vs_s["over"][40]))),
+                      (6000, "battery hold ended after %d min"
+                       % (gl.VBAT_RISE_HOLD // 60))]
+      and _vs["top"] == [(1260, "battery jump up %d mV, %s V, samples again, "
+                                "time left held" % (_vs_off(_vs_s["top"], 1260),
+                                                    _vs_v(4.12))),
+                         (1800, "battery off the top %s V, samples again, "
+                                "hold ended" % _vs_v(_vs_s["top"][30]))]
       and _vs["none"] == [(300, "battery none, samples again")]
       and _vs["none_more"] is not None and _vs["none_more"][1] == 1,
       repr((_vs["over"], _vs["top"], _vs["none"], _vs["none_more"])))
-check("VBAT-SAY: the measured discharge of 2026-11-28 writes 2 lines (off the "
-      "top, a jump down let go under VBAT_KNEE, the time left kept to the end), "
-      "the charge day 1; off the top flapping on USB a line per VBAT_SAY_GAP, "
-      "the 15 counted",
-      len(_vs["dis"]) == 2 and _vs["dis"][0][1].startswith("battery off the top ")
-      and re.match(r"battery knee 3\.\d\d V, a jump down \d+ mV kept: the "
-                   r"cell's fall$", _vs["dis"][1][1]) is not None
+check("VBAT-SAY: one only counted with none of its kind after it is said once "
+      "its gap is over (no battery again 5 min after the last); the ones kept "
+      "go before a line said, in the order they came",
+      _vs["none_end"] == [(300, "battery none, samples again"),
+                          (900, "battery none, samples again")]
+      and _vs["none_then"] == [
+          (300, "battery none, samples again"),
+          (840, "battery none, samples again"),
+          (840, "battery jump up %d mV, %s V, samples again, time left held"
+           % (_vs_off(_vs_s["none_then"], 840, since=11), _vs_v(3.88)))],
+      repr((_vs["none_end"], _vs["none_then"])))
+_vs_k = _vs_knees(_vs_dis, _vs["dis"][0][0] // 60 if _vs["dis"] else 0)
+check("VBAT-SAY: the measured discharge of 2026-11-28 writes 3 lines (off the "
+      "top, the first jump down let go under VBAT_KNEE, the last of those, the "
+      "3.00 V row's, VBAT_SAY_GAP after the first with the ones between "
+      "counted: the time left kept to the end), the charge day 1; off the top "
+      "flapping on USB a line per VBAT_SAY_GAP, the 15 counted",
+      len(_vs["dis"]) == 3
+      and _vs["dis"][0][1] == "battery off the top %s V, samples again" % _vs_v(
+          _vs_dis[_vs["dis"][0][0] // 60])
+      and len(_vs_k) >= 3 and _vs_k[-1][0] - _vs_k[0][0] < gl.VBAT_SAY_GAP
+      and _vs_dis[_vs_k[-1][0] // 60] == 3.0
+      and _vs["dis"][1:] == [_vs_k[0], (_vs_k[0][0] + gl.VBAT_SAY_GAP,
+                                        _vs_k[-1][1] + " (+%d more)" % (len(_vs_k) - 2))]
       and _vs["dis_left"] is not None
-      and _vs["day"] == [(2760, "battery off the top 4.05 V, samples again")]
+      and _vs["day"] == [(2760, "battery off the top %s V, samples again"
+                          % _vs_v(_vs_s["day"][46]))]
       and len(_vs["flap"]) == 3
       and all(b_[0] - a_[0] >= gl.VBAT_SAY_GAP
               for a_, b_ in zip(_vs["flap"], _vs["flap"][1:]))
       and _vs["flap_more"] is not None
       and sum(_vs_n) + _vs["flap_more"][1] == 15,
-      repr((_vs["dis"], _vs["dis_left"], _vs["day"], _vs["flap"], _vs["flap_more"])))
+      repr((_vs["dis"], _vs_k, _vs["dis_left"], _vs["day"], _vs["flap"],
+            _vs["flap_more"])))
 
 # VBAT-FLAT: where the cell holds out, 3.56 -> 3.40 V at the measured 2.4
 # mV/min, a point is 4-5 mV: 4 points (the jump's old size) were 16 mV, under
@@ -32047,10 +32141,12 @@ check("VBAT-CUT: .env VBAT_CUTOFF: 0 off, VBAT_CUT_RANGE taken, the rest refused
 # regular one's, up to DIAG short. A close that failed was swallowed (False
 # or what it raised): only the write's error line, one per WERR_EVERY, and
 # nothing of the cutoff or of the lines the sleep loses; now its line says
-# so. The real track file and diag log, a full flash for the last write.
+# so, and a hold release at home that raised (swallowed, no trace). A time
+# left's line _vb_say kept goes before it. The real track file and diag
+# log, a full flash for the last write.
 _vx_ok = hasattr(gl, "_vbat_cut")
 _vx_saved = (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
-             builtins.open, sys.modules["machine"].deepsleep)
+             builtins.open, sys.modules["machine"].deepsleep, gl._hold_drop)
 _vx_dir = tempfile.mkdtemp(prefix="vcut-")
 _vx_bo = builtins.open
 vx = {}
@@ -32062,12 +32158,16 @@ def _vx_full(path, mode="r", *a, **k):
     return _vx_bo(path, mode, *a, **k)
 
 
-def _vx_cut(fail=None):
+def _vx_cut(fail=None, kept=False, rel=None):
     """A track of 30 lines flushed, 50 s on (under DIAG) 40 more in the
     batch, then the cutoff at 2.95 V; fail: 'full' (the flash), or what
-    _close_file raises. -> (slept, the last 2 diag lines, prev_run's up
-    read back, the uptime at the cut, the lines in the file, the file)."""
+    _close_file raises; kept: a time left's line _vb_say kept (the second
+    of its kind within VBAT_SAY_GAP); rel: what _hold_drop raises, at home.
+    -> (slept, the last 2 diag lines, prev_run's up read back, the uptime at
+    the cut, the lines in the file, the file, the last 4 diag lines)."""
     gl.log_reset()
+    gl._vb_said.clear()
+    gl._vb_said_held[0] = False
     diag_clear()
     gl.start_file("20261128_120000")
     f_ = gl.log["file"]
@@ -32085,6 +32185,17 @@ def _vx_cut(fail=None):
         def _raise(fx=None):
             raise fail
         gl._close_file = _raise
+    if kept:
+        gl._vb_say("battery off the top 4.05 V, samples again", t_ - 120, False)
+        gl._vb_say("battery off the top 4.00 V, samples again", t_ - 60, False)
+    w0_ = dict(gl.wifi)
+    if rel is not None:
+        gl.log["still"]["last_home"] = True
+        gl.wifi.update(state="connected", home=True)
+
+        def _rel(sl, t):
+            raise rel
+        gl._hold_drop = _rel
     _deepsleeps[:] = []
     try:
         gl._vbat_cut(2.95)
@@ -32094,11 +32205,14 @@ def _vx_cut(fail=None):
     finally:
         builtins.open = _vx_bo
         gl._close_file = _vx_saved[3]
+        gl._hold_drop = _vx_saved[6]
+        gl.wifi.clear()
+        gl.wifi.update(w0_)
     lines_ = diag_lines()
     _clock[0] += 600000                  # the wake, a boot
     gl._diag_prev()
     return (slept, lines_[-2:], gl.prev_run["up"], t_,
-            pts_in(f_) if os.path.exists(f_) else None, f_)
+            pts_in(f_) if os.path.exists(f_) else None, f_, lines_[-4:])
 
 
 if _vx_ok:
@@ -32111,14 +32225,18 @@ if _vx_ok:
         vx["ok_file"] = gl.log["file"]
         vx["full"] = _vx_cut("full")
         vx["raise"] = _vx_cut(OSError(5))
+        vx["kept"] = _vx_cut(kept=True)
+        vx["rel"] = _vx_cut(rel=ValueError("x"))
     except Exception as e_:
         vx["bug"] = repr(e_)
         import traceback
         traceback.print_exc()
     finally:
         (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
-         builtins.open, sys.modules["machine"].deepsleep) = _vx_saved
+         builtins.open, sys.modules["machine"].deepsleep, gl._hold_drop) = _vx_saved
         gl.log_reset()
+        gl._vb_said.clear()
+        gl._vb_said_held[0] = False
         diag_clear()
         shutil.rmtree(_vx_dir, ignore_errors=True)
 check("VBAT-CUT-EXIT: the cutoff writes a status line right before its own, "
@@ -32148,6 +32266,23 @@ check("VBAT-CUT-EXIT: a close that raised: what it raised and the lines lost in 
       and vx["raise"][1][1] == "battery empty 2.95 V, sleeping, close failed %r, "
       "40 lines lost" % (OSError(5),) and vx["raise"][0],
       repr(vx.get("bug") or vx.get("raise")))
+check("VBAT-CUT-EXIT: a time left's line _vb_say kept (the second of its kind "
+      "within VBAT_SAY_GAP, none after it) is said before the status line, not "
+      "lost in the sleep",
+      _vx_ok and "bug" not in vx and vx["kept"][0]
+      and vx["kept"][6][:2] == ["battery off the top 4.05 V, samples again",
+                                "battery off the top 4.00 V, samples again"]
+      and vx["kept"][6][2].startswith("up ")
+      and vx["kept"][6][3] == "battery empty 2.95 V, sleeping",
+      repr(vx.get("bug") or vx.get("kept")))
+check("VBAT-CUT-EXIT: the hold's release at home that raised is in the cutoff's "
+      "line (it was swallowed, no trace), the hold let go all the same: all 70 "
+      "lines written, closed, asleep",
+      _vx_ok and "bug" not in vx and vx["rel"][0]
+      and vx["rel"][1][1] == "battery empty 2.95 V, sleeping, hold release "
+      "failed %r" % (ValueError("x"),)
+      and vx["rel"][4] == 70,
+      repr(vx.get("bug") or vx.get("rel")))
 
 # VBAT-CUT-HELD: the running cutoff end to end, through the real fixes
 # (log_tick), the ADC (_VbAdc at 2.95 V from the cut on), vbat_tick, the real
@@ -32921,6 +33056,52 @@ check("VBAT-USB: _usb_host reads USB_SERIAL_JTAG_FRAM_NUM_REG (0x60038024) twice
       and vu["no_mem"] is None,
       repr(vu.get("bug") or [vu.get(k) for k in ("host", "addr", "none", "fail", "not_s3",
                                                  "no_mem")]))
+# The gate itself (_USB_SOF, set at import; the checks above force it): the
+# MCU after os.uname().machine's " with " (extmod/modos.c's "<board> with
+# <MCU>"), hyphens aside, an ESP32-S3: this firmware's "ESP32S3", MicroPython
+# 1.29's ESP32_GENERIC_S3 "ESP32-S3", others' "ESP32-S3-FN8" (the S3 in the
+# board's name alone took the latter for no S3, and a board named so with
+# another chip for one), sys.platform "esp32"; a uname that raises is none
+_vg_saved = (gl.sys, gl.os)
+_vg = {}
+
+
+class _VgUname(object):
+    def __init__(self, m):
+        self.m = m
+
+    def uname(self):
+        if self.m is None:
+            raise OSError(1)
+        return types.SimpleNamespace(machine=self.m)
+
+
+_VG_CASES = [("esp32", "Heltec Wireless Tracker with ESP32S3", True),
+             ("esp32", "Generic ESP32S3 module with ESP32-S3", True),
+             ("esp32", "Unexpected Maker TinyS3 with ESP32-S3-FN8", True),
+             ("esp32", "Generic ESP32 module with ESP32", False),
+             ("esp32", "Generic ESP32S2 module with ESP32-S2", False),
+             ("esp32", "Generic ESP32C6 module with ESP32-C6", False),
+             ("esp32", "ESP32S3 clone with ESP32", False),
+             ("linux", "Heltec Wireless Tracker with ESP32S3", False),
+             ("esp32", None, False)]
+try:
+    for pl_, m_, _w in _VG_CASES:
+        gl.sys = types.SimpleNamespace(platform=pl_)
+        gl.os = _VgUname(m_)
+        _vg[(pl_, m_)] = gl._usb_sof_chip()
+except Exception as e_:
+    _vg["bug"] = repr(e_)
+finally:
+    gl.sys, gl.os = _vg_saved
+check("VBAT-USB: the SOF register is read on an ESP32-S3 only: the MCU os.uname() "
+      "names after ' with ' (hyphens aside), on sys.platform esp32; the board's "
+      "name does not count, a uname that raises is none; off by itself here",
+      "bug" not in _vg and hasattr(gl, "_usb_sof_chip")
+      and [_vg.get((pl_, m_)) for pl_, m_, _w in _VG_CASES]
+      == [w_ for _p, _m, w_ in _VG_CASES]
+      and getattr(gl, "_USB_SOF", None) is False,
+      repr(_vg))
 check("VBAT-USB: at boot a precharged cell (2.90 V, a battery's spread) on a USB "
       "host starts, a power-on and a wake, with a line for run(); on a wall charger "
       "(no SOF) they sleep as before",
