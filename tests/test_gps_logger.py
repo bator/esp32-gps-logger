@@ -16359,6 +16359,9 @@ else:
         ("reboot low idf 40 KB 300 s", "reboot"),
         ("reboot guarded memory upload", "reboot"),
         ("battery empty 2.97 V, sleeping", "batt"),
+        ("battery empty 2.97 V, sleeping, close failed, 40 lines lost", "batt"),
+        ("battery empty 2.97 V, sleeping, close failed OSError(28,), 40 lines "
+         "lost", "batt"),
         ("battery empty 2.91 V at boot, sleeping", "batt"),
         ("upload API_KEY in .env: a space, control or non-ASCII character",
          "env"),
@@ -31483,12 +31486,15 @@ if _vc_ok:
 _vc_vext = ("pin", gl.HELTEC_VEXT, 0, True)
 _vc_wake = gl.VBAT_WAKE * 1000 if _vc_ok else None
 check("VBAT-CUT: on the battery under VBAT_CUTOFF twice in a row while running: "
-      "the track closed, one diag line, the radio off, Vext held off, deep sleep "
-      "VBAT_WAKE (the second measurement VBAT_CUT_GAP s after the first)",
+      "the track closed, a status line, one diag line, the radio off, Vext held "
+      "off, deep sleep VBAT_WAKE (the second measurement VBAT_CUT_GAP s after the "
+      "first)",
       _vc_ok and "bug" not in vc and vc["fire_at"] is not None
       and 120 + gl.VBAT_CUT_GAP <= vc["fire_at"] <= 120 + 30 + gl.VBAT_CUT_GAP
-      and vc["fire_ev"] == [("close",), ("diag", "battery empty 2.95 V, sleeping"),
-                            ("wifi_stop",), _vc_vext, ("sleep",)]
+      and vc["fire_ev"][:1] == [("close",)] and vc["fire_ev"][1][0] == "diag"
+      and vc["fire_ev"][1][1].startswith("up ")
+      and vc["fire_ev"][2:] == [("diag", "battery empty 2.95 V, sleeping"),
+                                ("wifi_stop",), _vc_vext, ("sleep",)]
       and vc["fire_ms"] == [_vc_wake],
       repr(vc.get("bug") or (vc.get("fire_at"), vc.get("fire_ev"), vc.get("fire_ms"))))
 check("VBAT-CUT: one stray low measurement does not sleep",
@@ -31562,6 +31568,114 @@ check("VBAT-CUT: .env VBAT_CUTOFF: 0 off, VBAT_CUT_RANGE taken, the rest refused
                                    ("DIAG", "not 0 or 10-3600 s", "60 s")]),
       repr(vc.get("bug") or (vc.get("env"), vc.get("env_said"), vc.get("env_off_said"),
                              vc.get("env_quiet"))))
+
+# VBAT-CUT-EXIT: the cutoff's sleep is a deliberate reset as the memory
+# reboot, the OTA install and the rollback: a status line right before its
+# own (_diag_final), else the next boot's prev_up and end were the last
+# regular one's, up to DIAG short. A close that failed was swallowed (False
+# or what it raised): only the write's error line, one per WERR_EVERY, and
+# nothing of the cutoff or of the lines the sleep loses; now its line says
+# so. The real track file and diag log, a full flash for the last write.
+_vx_ok = hasattr(gl, "_vbat_cut")
+_vx_saved = (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
+             builtins.open, sys.modules["machine"].deepsleep)
+_vx_dir = tempfile.mkdtemp(prefix="vcut-")
+_vx_bo = builtins.open
+vx = {}
+
+
+def _vx_full(path, mode="r", *a, **k):
+    if str(path).endswith(".trb") and (mode[:1] in "wa" or "+" in mode):
+        raise OSError(28, "ENOSPC")
+    return _vx_bo(path, mode, *a, **k)
+
+
+def _vx_cut(fail=None):
+    """A track of 30 lines flushed, 50 s on (under DIAG) 40 more in the
+    batch, then the cutoff at 2.95 V; fail: 'full' (the flash), or what
+    _close_file raises. -> (slept, the last 2 diag lines, prev_run's up
+    read back, the uptime at the cut, the lines in the file, the file)."""
+    gl.log_reset()
+    diag_clear()
+    gl.start_file("20261128_120000")
+    f_ = gl.log["file"]
+    for i in range(70):
+        ln_ = trk_line(47.5 + i * 1e-4, 19.0, "20261128T12%02d%02dZ" % (i // 60, i % 60))
+        gl.log["batch"].append(ln_)
+        if i == 29:
+            gl.flush()
+            gl._diag(_clock[0])          # the last regular status line
+            _clock[0] += 50000
+    t_ = gl.uptime_s()
+    if fail == "full":
+        builtins.open = _vx_full
+    elif fail is not None:
+        def _raise(fx=None):
+            raise fail
+        gl._close_file = _raise
+    _deepsleeps[:] = []
+    try:
+        gl._vbat_cut(2.95)
+        slept = False
+    except SystemExit:
+        slept = _deepsleeps == [gl.VBAT_WAKE * 1000]
+    finally:
+        builtins.open = _vx_bo
+        gl._close_file = _vx_saved[3]
+    lines_ = diag_lines()
+    _clock[0] += 600000                  # the wake, a boot
+    gl._diag_prev()
+    return (slept, lines_[-2:], gl.prev_run["up"], t_,
+            pts_in(f_) if os.path.exists(f_) else None, f_)
+
+
+if _vx_ok:
+    try:
+        gl.LOG_DIR = _vx_dir
+        gl.wifi_stop = lambda: None
+        gl.DIAG = 60000
+        sys.modules["machine"].deepsleep = _deepsleep
+        vx["ok"] = _vx_cut()
+        vx["ok_file"] = gl.log["file"]
+        vx["full"] = _vx_cut("full")
+        vx["raise"] = _vx_cut(OSError(5))
+    except Exception as e_:
+        vx["bug"] = repr(e_)
+        import traceback
+        traceback.print_exc()
+    finally:
+        (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
+         builtins.open, sys.modules["machine"].deepsleep) = _vx_saved
+        gl.log_reset()
+        diag_clear()
+        shutil.rmtree(_vx_dir, ignore_errors=True)
+check("VBAT-CUT-EXIT: the cutoff writes a status line right before its own, "
+      "as every deliberate reset: the next boot's prev_up is the cut's uptime, "
+      "not the last regular line's 50 s before",
+      _vx_ok and "bug" not in vx
+      and all(vx[k][0] and vx[k][1][0].startswith("up %d " % vx[k][3])
+              and vx[k][1][1].startswith("battery empty 2.95 V, sleeping")
+              and vx[k][2] == vx[k][3] for k in ("ok", "full", "raise")),
+      repr(vx.get("bug") or [vx.get(k) for k in ("ok", "full", "raise")]))
+check("VBAT-CUT-EXIT: a close that went: the line as before, all 70 lines in the "
+      "real track file, closed",
+      _vx_ok and "bug" not in vx
+      and vx["ok"][1][1] == "battery empty 2.95 V, sleeping"
+      and vx["ok"][4] == 70 and vx["ok_file"] is None,
+      repr(vx.get("bug") or (vx.get("ok"), vx.get("ok_file"))))
+check("VBAT-CUT-EXIT: the flash full for the last write (_close_file False): "
+      "'close failed' and the 40 lines the sleep loses in the cutoff's line, "
+      "the file still the 30 written",
+      _vx_ok and "bug" not in vx
+      and vx["full"][1][1] == "battery empty 2.95 V, sleeping, close failed, 40 lines lost"
+      and vx["full"][4] == 30,
+      repr(vx.get("bug") or vx.get("full")))
+check("VBAT-CUT-EXIT: a close that raised: what it raised and the lines lost in "
+      "the line, no re-raise (the board sleeps all the same)",
+      _vx_ok and "bug" not in vx
+      and vx["raise"][1][1] == "battery empty 2.95 V, sleeping, close failed %r, "
+      "40 lines lost" % (OSError(5),) and vx["raise"][0],
+      repr(vx.get("bug") or vx.get("raise")))
 
 _run_ended.append(1)
 _summary()

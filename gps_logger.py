@@ -8214,13 +8214,23 @@ def _vbat_sleep():
 
 def _vbat_cut(v):
     """The battery is empty while running: the open track flushed and
-    closed (it uploads after the charge), one diag line, the radio off,
-    then _vbat_sleep."""
+    closed (it uploads after the charge), a status line (_diag_final: the
+    next boot's prev_up, as every deliberate reset), one diag line, the
+    radio off, then _vbat_sleep. A close that failed (False, or what it
+    raised) is in that line with the batch's lines the sleep loses (the
+    write's own error line, one per WERR_EVERY, need not be there, and
+    says nothing of the sleep); it raises nothing: the board sleeps all the
+    same."""
     try:
-        _close_file()
-    except Exception:
-        pass
-    _diag_write("battery empty %.2f V, sleeping" % v)
+        ok = _close_file()
+    except Exception as e:
+        ok = e
+    n = len(log.get("batch") or ())     # (held ones too: RAM, gone asleep)
+    _diag_final()
+    _diag_write("battery empty %.2f V, sleeping%s%s" % (
+        v, "" if ok is True else ", close failed" + (
+            "" if ok is False else " %r" % (ok,)),
+        ", %d lines lost" % n if n else ""))
     try:
         wifi_stop()
     except Exception:

@@ -162,9 +162,10 @@ Python heap grew during an upload step (`read_batch`, `connect`,
 `reboot tls memory` or
 `reboot low idf N KB S s` / `reboot low mem N B S s` line before such a
 reboot, `battery empty <V>, sleeping` when the battery ran down to
-`VBAT_CUTOFF` while it logged (`battery empty <V> at boot, sleeping` when
-it started under it: no `boot cause` line then; a wake from that sleep
-still low writes nothing, see `VBAT_CUTOFF` in [setup](setup.md)), and a
+`VBAT_CUTOFF` while it logged (`…, close failed [<error>], N lines lost`
+when the track's last write failed: those lines were in RAM only;
+`battery empty <V> at boot, sleeping` when it started under it: no
+`boot cause` line then; a wake from that sleep still low writes nothing, see `VBAT_CUTOFF` in [setup](setup.md)), and a
 `crash` line before a crash reset. A reset loop that goes on writes its first warning,
 then `gps reset loop N more windows` every 5 minutes (`GPS_LOOP_SAY`) and
 once when it ends, not a line every 10 s. Past 160 KB (`DIAG_MAX`) the
@@ -190,8 +191,8 @@ want it to be that token (`-H 'X-GPS: <token>'`; the page takes it from
 | Field | Meaning |
 |-------|---------|
 | `boot cause N` | Why the chip started (`machine.reset_cause()` of MicroPython 1.29): 1 power-on (also a brownout, or a power bank switching back on), 2 hard reset (the logger's own reset after a crash or for TLS memory, `mpremote reset`, a panic), 3 watchdog, 4 deep sleep, 5 soft reset (Ctrl-D), 0 other (e.g. a reset over USB-JTAG). 4 is the battery cutoff's sleep: the wake that found the cell charged again |
-| `battery empty V, sleeping` | The battery (a spread up to 0.5 V) read under `VBAT_CUTOFF` (3.0 V) twice in a row, 5 s apart: the track was closed, the GNSS's rail turned off, and the board sleeps, waking every 10 min to measure again without writing; it starts again once the charger lifts the cell 0.5 V over the cutoff, or to 4.0 V, whichever is lower (`VBAT_RESUME_MAX`: a full cell at rest on USB reads 4.06 V and up) (`at boot`: a power-on under the cutoff, nothing else written) |
-| `prev_up` | On the boot line: how long the run before lasted, in seconds, from its last lines (to within a minute; exact before a deliberate reset, which writes a status line first; `0` = under a minute, `-` = no log, or more than 40 event lines after its last status line). `/diag.1` only when the whole of `/diag.log` has no status, crash or boot line (just rotated) |
+| `battery empty V, sleeping` | The battery (a spread up to 0.5 V) read under `VBAT_CUTOFF` (3.0 V) twice in a row, 5 s apart: the track was closed (a status line first, as before a reboot), the GNSS's rail turned off, and the board sleeps, waking every 10 min to measure again without writing; it starts again once the charger lifts the cell 0.5 V over the cutoff, or to 4.0 V, whichever is lower (`VBAT_RESUME_MAX`: a full cell at rest on USB reads 4.06 V and up) (`at boot`: a power-on under the cutoff, nothing else written). `, close failed, N lines lost`: the last write of the track failed (the flash full, a bad block; `close failed <error>` when it raised), the N lines still in RAM are lost in the sleep; the file keeps what was written before (`N lines lost` alone: lines of a stay still being proven, held in RAM) |
+| `prev_up` | On the boot line: how long the run before lasted, in seconds, from its last lines (to within a minute; exact before a deliberate reset, which writes a status line first: a memory reboot, an OTA install or rollback, the battery cutoff's sleep; `0` = under a minute, `-` = no log, or more than 40 event lines after its last status line). `/diag.1` only when the whole of `/diag.log` has no status, crash or boot line (just rotated) |
 | `up` | Seconds since boot (summed from tick differences, so it does not wrap after 12.4 days) |
 | `utc` | GPS time, `-` until the receiver has one |
 | `nmea ok/bad` | Valid and broken NMEA sentences so far |
