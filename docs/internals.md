@@ -275,7 +275,28 @@ tell a stay from a drive, so the stay filter works on positions.
   (the way home had none: a train) the stay ends (`stay end: home without
   a fix`), counted from the fix that began the stay at the earliest. Left
   running, it stamped the old place next morning and swallowed a trip that
-  did not recede from it.
+  did not recede from it. The fix's age alone is no door: a stay 2 km out,
+  its fix lost there and the home WiFi up 2 minutes later (a car out of an
+  underground garage), became a home stay at the old place, the hourly
+  home anchor stamped it 2 km from home, and the home veto kept it through
+  every fix at home. So the stay's anchor must also be within 300 m
+  (`HOME_POS_NEAR`) of a home position learned on the home network that is
+  up; out there it ends (`stay end: home without a fix, N m from home`). A
+  home position is the anchor of a home stay on the home link that fixes
+  proved (the stay began with them, or a usable fix came within 50 m of
+  it), kept with that network's SSID: another home network's places are no
+  answer (a second home 5.5 km away, never reached with a fix, would end
+  every stay there). Up to 4 are kept, the last proven first, in
+  `/home_pos` ("lat lon ssid" a line, the SSID in hex, rewritten when one
+  is new or the order changed, never into the flash reserve), so they and
+  their order survive a reboot. With none learned on that network yet (a
+  new board, a place never reached with a fix on its network, the file
+  lost) the flip still happens, unconfirmed (`stay
+  home: wifi, the fix lost at the door, unconfirmed`): its anchor points
+  are written as at the door, but the first usable fix decides. One within
+  150 m confirms it; out past 150 m the home veto does not hold, so a stay
+  that was not at home departs as an away one would, and the fixes at home
+  begin a home stay there.
 - **Drift hold.** What a stay still being proven holds in RAM is not the
   previous window when the open one is already 150 m beyond it (a drive),
   nor an open window that has spread out (its centroid over 100 m from both
@@ -285,8 +306,10 @@ tell a stay from a drive, so the stay filter works on positions.
   home still, what lies within 50 m of it is dropped instead: drift indoors
   after a boot went up as a 57 m trip), or after no usable fix for as long (a receiver that
   keeps a fix indoors at 30–100 m kept it in RAM for hours, and a reboot
-  dropped it): the end of a trip into a garage or a house no longer waits
-  in RAM only. A window that spread out on its own (its centroid over 75 m
+  dropped it), or at once at the battery cutoff's sleep (the run ends
+  there, no stay proves it: the close kept it for the sleep, a drive's
+  last window with it): the end of a trip into a garage or a house no
+  longer waits in RAM only. A window that spread out on its own (its centroid over 75 m
   from both its first and its last fix: an out-and-back turn at driving or
   cycling speed) proves no stay, so a U-turn no longer drops part of the
   trip; nor one whose last two fixes are over 150 m from its centroid (a
@@ -604,3 +627,26 @@ home.
   held for a stay), and the board resets after ~1 s.
 - The [boot loop guard](usage.md#using-it) stops repeated crashes (and retries
   every 30 minutes); a failing display goes dark instead of crashing.
+- **Battery cutoff:** two measurements in a row on the battery under
+  `VBAT_CUTOFF` (3.0 V, the cell's 0 % on `VBAT_OCV`) close the track,
+  write a status line, turn the GNSS's rail off and deep-sleep for 10
+  minutes. On 2026-11-28 the cell went on 3.00 -> 2.83 V in 2 minutes,
+  then the board power-on booted 42 times in a minute, each boot writing
+  the flash at brownout voltage. A wake measures before the logger's
+  other init and before it touches any file (`.env` too: the cutoff and
+  the low wakes so far are in RTC memory, the line after the boot-fail
+  count's; before the import `gps_boot` only reads `/ota.pending` and
+  stats the modules an OTA set aside, writing only after an OTA, as at
+  every boot), the GNSS off, and sleeps
+  again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
+  at most), 0.1 V over the wake before (the charger; never under the
+  cutoff + 30 mV), or on a USB host's SOF frames. On a wake the UART's
+  TX (idle high) is an input until Vext is on, so it does not drive the
+  unpowered receiver. A charging start (a power-on's rise, a wake's
+  lift) keeps the running cutoff waiting while the cell stays 30 mV over
+  the reading it rose from, until the cell first reads 30 mV over the
+  cutoff; that reading is in RTC memory meanwhile (`chg <mV>`), so a
+  reset while it runs (an OTA install, a memory reboot, a crash, the
+  watchdog; not a power-on) starts again while the cell is over it. A bug
+  in that check is a `bug vbat boot` line, and the
+  logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
