@@ -144,20 +144,36 @@ VBAT_EVERY = 60                          # s between samples of the time left
 VBAT_HIST = 31                           # samples kept: 30 min
 VBAT_SPAN = 600                          # s of samples before a time left
 VBAT_DROP = 2                            # %-points the fit must fall over them
-VBAT_RISE = 3                            # %-points the mean of the last
+VBAT_RISE_MV = 35                        # mV the mean of the last
 VBAT_RISE_N = 5                          # this many samples lies over the
-                                         # mean of the ones before: the
-                                         # charger topping up on USB under
-                                         # VBAT_JUMP_MV (+3 points are 12-27
-                                         # mV along VBAT_OCV from 90 to 10 %,
-                                         # 45-60 at its top: a rise from 10 mV a
-                                         # minute there, 6 on the 2026-11-25
-                                         # table, simulated; on USB at rest
-                                         # the cell reads 99 % and up anyway)
+                                         # mean of the ones before (their
+                                         # per cent back on VBAT_OCV,
+                                         # _vbat_mv): the charger topping up
+                                         # on USB under VBAT_JUMP_MV (10 mV a
+                                         # minute, simulated; on USB at rest
+                                         # the cell reads 99 % and up anyway).
+                                         # In mV: 3 points (its old size) were
+                                         # 12-15 mV from 40 to 20 %, and a
+                                         # lasting 15-20 mV step up on the
+                                         # battery (less load: the display
+                                         # dark, the WiFi off; estimated) held
+                                         # the time left back for an hour, at
+                                         # 5-13 % of its places in the measured
+                                         # discharges; at 35 at none of them
+                                         # up to 25 mV (5-sample means: 4 mV
+                                         # sigma of two at the board's 6.5;
+                                         # simulated). The 2026-11-25/28
+                                         # discharges' own steps up were one
+                                         # sample, 20 mV at most
 VBAT_KNEE = 10                           # % under which a jump down is the
                                          # cell's own fall (vbat_tick)
 VBAT_RISE_HOLD = 3600                    # s without a time left after it
-                                         # (the settling read as ~15 h left)
+                                         # (the settling read as ~15 h left),
+                                         # ended once the mean of the last
+                                         # VBAT_RISE_N falls under where it
+                                         # was before the lift (a charger
+                                         # holds it over that, a load step
+                                         # is gone in minutes)
 VBAT_JUMP_MV = 45                        # mV off the last samples' median (their
                                          # per cent back on VBAT_OCV, _vbat_mv)
                                          # that are the charger, not noise. In
@@ -8228,7 +8244,8 @@ def _vb_ref():
     a, b, c = h[-3][1], h[-2][1], h[-1][1]
     return max(min(a, b), min(max(a, b), c))
 
-_vb_rise = [None]                        # uptime s of the charger's last lift
+_vb_rise = [None, 0]                     # uptime s of the charger's last
+                                         # lift, the mV before it
 _vb_jump = [0, None]                     # samples in a row that jumped (over
                                          # VBAT_JUMP_MV off _vb_ref), the last
                                          # one's uptime
@@ -8295,14 +8312,24 @@ def vbat_tick(now):
             return
         del _vb_hist[:]
         _vb_rise[0] = t if p > r else None   # put on the charger, or off it
+        _vb_rise[1] = _vbat_mv(r)
     _vb_jump[0], _vb_jump[1] = 0, None
     _vb_hist.append((t, p))
     if len(_vb_hist) > VBAT_HIST:
         del _vb_hist[0]
-    h, k = _vb_hist, VBAT_RISE_N
-    if len(h) >= 2 * k and (sum(x for _, x in h[-k:])
-                            - sum(x for _, x in h[-2 * k:-k])) >= VBAT_RISE * k:
-        _vb_rise[0] = t                  # topped up, under VBAT_JUMP_MV
+    k = VBAT_RISE_N
+    m = [_vbat_mv(x) for _, x in _vb_hist[-2 * k:]]
+    if len(m) == 2 * k and sum(m[k:]) - sum(m[:k]) >= VBAT_RISE_MV * k:
+        b = sum(m[:k]) // k              # topped up, under VBAT_JUMP_MV
+        if _vb_rise[0] is not None and t - _vb_rise[0] < VBAT_RISE_HOLD:
+            b = min(b, _vb_rise[1])      # (the same lift still climbing)
+        _vb_rise[0], _vb_rise[1] = t, b
+    elif _vb_rise[0] is not None and sum(m[-k:]) < _vb_rise[1] * len(m[-k:]):
+        # under where it was before the lift: no charger. A settling after
+        # a top-up falls 2-3 points itself (VBAT_DROP would end the hold
+        # there), but the charger holds it over its start (on USB at rest
+        # 4.06-4.07 V); a load's step up is gone at the cell's fall
+        _vb_rise[0] = None
     _vb_left[0] = _vbat_fit()
 
 def _mv(v):
@@ -8531,7 +8558,8 @@ def _vbat_fit():
     or too short to tell), at 99 % and up (the charger's lift), and for
     VBAT_RISE_HOLD after the charger lifted it (_vb_rise: on USB a top-up
     94 -> 99 % fell back to 96 % over 30 min, read as ~15 h left while it
-    drew 0.13 % an hour, 2026-11-23)."""
+    drew 0.13 % an hour, 2026-11-23), until it falls under where it was
+    before the lift."""
     h = _vb_hist
     n = len(h)
     if n < 2 or h[-1][0] - h[0][0] < VBAT_SPAN or h[-1][1] >= 99:

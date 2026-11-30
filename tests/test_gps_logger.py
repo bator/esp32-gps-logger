@@ -9809,7 +9809,7 @@ try:
         gl.vbat_tick(_clock[0])
         vt_left.append(gl._vbat_left())
     _vb_reset()
-    # a top-up that only VBAT_RISE sees (made up: the measured one clamps at
+    # a top-up that only VBAT_RISE_MV sees (made up: the measured one clamps at
     # 100 %): 3.94 V (91 %) up 10 mV a minute to 4.04 V (98 %), under
     # VBAT_JUMP_MV off the median and under 99 % all the way, then settling
     # back 0.75 mV a minute, read as a discharge without it (~22 h left with
@@ -9836,7 +9836,7 @@ finally:
     _vb_reset()
 vt_first = next((i for i, x in enumerate(vt_dis) if x is not None), None)
 check("VBAT-TOPUP: a charger's top-up on USB (to 100 %; or 91 -> 98 % 10 mV a "
-      "minute, under VBAT_JUMP_MV and 99 %: VBAT_RISE) and the settling after it "
+      "minute, under VBAT_JUMP_MV and 99 %: VBAT_RISE_MV) and the settling after it "
       "give no time left; a "
       "discharge from 99 % on the battery gets one as before",
       len(_vt_v) == 93 and all(x is None for x in vt_left)
@@ -10034,6 +10034,80 @@ check("VBAT-UNPLUG-HOLD: off the charger the hold after its lift ends: on 2026-1
       and _vh["top"][1] == (None, None)
       and all(l_ is not None and r_ is None for l_, r_ in _vh["top"][2:]),
       repr((_vh_first, _vh["day"][-3:], _vh["cut"], _vh["top"])))
+
+# VBAT-RISE-LOAD: the hold after a top-up (VBAT_RISE_HOLD) came from a rise
+# of 3 points, and from 40 to 20 % 3 points are 12-15 mV: a lasting 15-20 mV
+# step up on the battery (less load: the display dark, the WiFi off) at 35 %
+# hid the time left for an hour. In mV (VBAT_RISE_MV) it sets none, the time
+# left known again once the step is out of the 30 min. A step up that does
+# set it (4 x 15 mV, VBAT_RISE_MV; 60 mV, a jump) ends once the cell has
+# fallen under where it was before (the measured 2.4 mV a minute there). The
+# charger's lift of 2026-11-25 (tests/vbat_discharge_2026-11-25.json, 3.42 ->
+# 3.60 V at 17 %, on the charger 2 mV a minute up after it, made up) still
+# sets it, from its second sample, and it holds all along
+with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-25.json")) as f:
+    _vr_tail = [r_[1] for r_ in json.load(f)["rows"]][-40:]
+_vr_saved = (gl.uptime_s, gl._vbat_now)
+_vr_up = [0]
+gl.uptime_s = lambda now=None: _vr_up[0]
+_vr = {}
+
+
+def _vr_run(seq):
+    """seq's volts through vbat_tick a minute apart: [(_vb_rise[0], the
+    time left)] a sample."""
+    _vb_reset()
+    out = []
+    for i_, v_ in enumerate(seq):
+        _vr_up[0] = 60000 + 60 * i_
+        gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
+        gl.vbat_tick(0)
+        out.append((gl._vb_rise[0], gl._vbat_left()))
+    return out
+
+
+try:
+    for s_ in (0.015, 0.02):
+        _vr[s_] = _vr_run([3.515 - 0.001 * i_ + (s_ if i_ >= 20 else 0)
+                           for i_ in range(65)])
+    _vr["climb"] = _vr_run([3.515 - 0.0024 * i_ + 0.015 * max(0, min(4, i_ - 19))
+                            for i_ in range(70)])
+    _vr["jump"] = _vr_run([3.515 - 0.0024 * i_ + (0.06 if i_ >= 20 else 0)
+                           for i_ in range(70)])
+    _vr["charger"] = _vr_run(_vr_tail + [3.60 + 0.002 * k_ for k_ in range(40)])
+finally:
+    gl.uptime_s, gl._vbat_now = _vr_saved
+    _vb_reset()
+
+
+def _vr_end(o):
+    """The sample at which the hold set in o has ended, or None."""
+    on = [i_ for i_, (r_, _) in enumerate(o) if r_ is not None]
+    return on[-1] + 1 if on and on[-1] + 1 < len(o) else None
+
+
+_vr_ch = _vr["charger"][39:]
+check("VBAT-RISE-LOAD: a lasting 15 or 20 mV step up at 35 % sets no charger's "
+      "hold, the time left known again 32 min on (not an hour)",
+      all(r_ is None for s_ in (0.015, 0.02) for r_, _ in _vr[s_])
+      and all(_vr[s_][52][1] is not None for s_ in (0.015, 0.02)),
+      repr(([(i_, x_) for i_, x_ in enumerate(_vr[0.015]) if x_[0] is not None][:2],
+            [(i_, x_) for i_, x_ in enumerate(_vr[0.02]) if x_[0] is not None][:2],
+            _vr[0.015][52], _vr[0.02][52])))
+check("VBAT-RISE-LOAD: a step up on the battery that sets the hold (a climb of "
+      "60 mV, a jump of as much) ends once the cell falls under where it was, "
+      "the time left known again",
+      _vr["climb"][25][0] is not None and _vr_end(_vr["climb"]) is not None
+      and _vr_end(_vr["climb"]) <= 25 + 30 and _vr["climb"][-1][1] is not None
+      and _vr["jump"][21][0] == 60000 + 60 * 21 and _vr_end(_vr["jump"]) is not None
+      and _vr_end(_vr["jump"]) <= 21 + 30 and _vr["jump"][-1][1] is not None,
+      repr((_vr["climb"][24:27], _vr_end(_vr["climb"]), _vr["climb"][-1],
+            _vr["jump"][20:22], _vr_end(_vr["jump"]), _vr["jump"][-1])))
+check("VBAT-RISE-LOAD: the charger's lift of 2026-11-25 (+180 mV at 17 %) holds "
+      "the time left back from its second sample, all along on the charger",
+      _vr_ch[0][0] is None and _vr_ch[1][0] == 60000 + 60 * 40
+      and all(r_ == _vr_ch[1][0] and l_ is None for r_, l_ in _vr_ch[1:]),
+      repr((_vr_ch[:3], _vr_ch[-1])))
 
 # VBAT-FLAT: where the cell holds out, 3.56 -> 3.40 V at the measured 2.4
 # mV/min, a point is 4-5 mV: 4 points (the jump's old size) were 16 mV, under
