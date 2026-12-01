@@ -286,7 +286,11 @@ tell a stay from a drive, so the stay filter works on positions.
   proved (the stay began with them, or a usable fix came within 50 m of
   it), kept with that network's SSID: another home network's places are no
   answer (a second home 5.5 km away, never reached with a fix, would end
-  every stay there). Up to 4 are kept, the last proven first, in
+  every stay there). Its own SSID is all that tells a place apart
+  (MicroPython 1.29 has no getter for the connected AP's BSSID): a second
+  home on the same SSID, or the router moved, ends such stays as the
+  garage's (`… N m from home`) until a home stay there is proven with a
+  fix on its link, which learns it beside the first. Up to 4 are kept, the last proven first, in
   `/home_pos` ("lat lon ssid" a line, the SSID in hex, rewritten when one
   is new or the order changed, never into the flash reserve), so they and
   their order survive a reboot. With none learned on that network yet (a
@@ -640,13 +644,41 @@ home.
   every boot), the GNSS off, and sleeps
   again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
   at most), 0.1 V over the wake before (the charger; never under the
-  cutoff + 30 mV), or on a USB host's SOF frames. On a wake the UART's
-  TX (idle high) is an input until Vext is on, so it does not drive the
+  cutoff + 30 mV), or on a USB host's SOF frames. On a wake, and on a
+  brownout's boot, the import keeps the GNSS's rail off and the UART's
+  TX (idle high) an input until Vext is on, so it does not drive the
   unpowered receiver. A charging start (a power-on's rise, a wake's
   lift) keeps the running cutoff waiting while the cell stays 30 mV over
   the reading it rose from, until the cell first reads 30 mV over the
   cutoff; that reading is in RTC memory meanwhile (`chg <mV>`), so a
   reset while it runs (an OTA install, a memory reboot, a crash, the
-  watchdog; not a power-on) starts again while the cell is over it. A bug
-  in that check is a `bug vbat boot` line, and the
-  logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
+  watchdog; not a power-on) starts again while the cell is 30 mV over it.
+  A reset's own rise does not start it (it goes by that reading alone).
+  A brownout is a power-on to `machine.reset_cause()` (the chip's own
+  reset cause, `RTC_CNTL_RESET_STATE_REG` read through `machine.mem32`,
+  is not its power-on; not tried on the board yet): off the load that
+  browned it out the cell rests back up, and the boot browned out again
+  before the running cutoff's first measurement, writing. When its first
+  measurement is under 3.2 V, the cell's knee (`VBAT_BO_KNEE`; under the
+  cutoff when that is higher), its line is a first wake's (0.5 V over the
+  cutoff), its rise no start (nor a reset's charging start kept), and
+  under the line it writes nothing and shows no sign (each could brown it
+  out again, a line each boot); the boot line after counts them
+  (`brownouts N`, the sixth number of the cutoff's line in RTC memory).
+  At the knee or over it boots as a power-on: a glitch (the plug jolted),
+  not the cell, which with a wake's line slept at 3.45 V, 20 %, until the
+  charger (a cutoff + 0.2 V band took 3.55 V, 40 %, at a .env cutoff of
+  3.4 V). Its boot line says `brownout V` (the first reading), and RTC
+  memory keeps it (`bo <mV>`) until its run has held 60 s
+  (`BOOT_OK_MS`): a second brownout's boot before that takes the wake's
+  line whatever it reads (the load, not a glitch), so a cell resting over
+  the knee that browns out under the run's load boots twice, not 42
+  times a minute. The knee is an estimate: no brownout boot's reading
+  was logged before (the 2.83-3.00 V of 2026-11-28 are the running
+  board's last minutes, under its load).
+  One failed ADC read at boot, or one over the 0.5 V spread, is measured
+  again a second on, as the running cutoff lets one go; two failed reads
+  in a row boot (a reset's charging start kept), two over the spread too
+  (USB without a battery, the start dropped). A wake's or a brownout's
+  failed read is said once it boots (they write nothing). A bug in that
+  check is a `bug vbat boot` line, and the logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
