@@ -286,7 +286,11 @@ tell a stay from a drive, so the stay filter works on positions.
   proved (the stay began with them, or a usable fix came within 50 m of
   it), kept with that network's SSID: another home network's places are no
   answer (a second home 5.5 km away, never reached with a fix, would end
-  every stay there). Up to 4 are kept, the last proven first, in
+  every stay there). Its own SSID is all that tells a place apart
+  (MicroPython 1.29 has no getter for the connected AP's BSSID): a second
+  home on the same SSID, or the router moved, ends such stays as the
+  garage's (`… N m from home`) until a home stay there is proven with a
+  fix on its link, which learns it beside the first. Up to 4 are kept, the last proven first, in
   `/home_pos` ("lat lon ssid" a line, the SSID in hex, rewritten when one
   is new or the order changed, never into the flash reserve), so they and
   their order survive a reboot. With none learned on that network yet (a
@@ -647,6 +651,13 @@ home.
   the reading it rose from, until the cell first reads 30 mV over the
   cutoff; that reading is in RTC memory meanwhile (`chg <mV>`), so a
   reset while it runs (an OTA install, a memory reboot, a crash, the
-  watchdog; not a power-on) starts again while the cell is over it. A bug
-  in that check is a `bug vbat boot` line, and the
-  logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
+  watchdog; not a power-on) starts again while the cell is 30 mV over it.
+  A brownout is a power-on to `machine.reset_cause()`: its rise (the cell
+  resting back up off the load that browned it out) does not start it
+  (`battery empty V at boot, a brownout, sleeping`; the chip's own reset
+  cause, `RTC_CNTL_RESET_STATE_REG` read through `machine.mem32`, is not
+  its power-on; not tried on the board yet), or the boot browned out
+  again before the running cutoff's first measurement. One failed ADC read
+  at boot is measured again a second on, as the running cutoff lets one
+  go; two in a row boot (a reset's charging start kept). A bug in that
+  check is a `bug vbat boot` line, and the logger starts. See `VBAT_CUTOFF` in [setup](setup.md).

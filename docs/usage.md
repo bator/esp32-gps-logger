@@ -29,7 +29,7 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `stay home\|away kept N out M` | A stay began; N points of the way in were kept, M of a way out already begun |
 | `stay moved D m` / `stay kept: home in range` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure refused; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
 | `stay drift dropped N lines at home` | At home (the last fix taken there too), 10 minutes without a fix, or the battery cutoff's sleep: the N lines a stay being proven held within 50 m of where the fix was lost (the last fix) were drift, not written |
-| `stay end: home without a fix[, N m from home]` | An away stay ended at home without a usable fix for 30 s: its last one over 5 minutes old (`STILL_HOME_FIX`: the way home had none), or younger but its anchor more than 300 m (`HOME_POS_NEAR`) from the nearest home position learned on the home network that is up (the stay was not at home). `N m from home`: that distance, whenever a home position is learned on that network |
+| `stay end: home without a fix[, N m from home]` | An away stay ended at home without a usable fix for 30 s: its last one over 5 minutes old (`STILL_HOME_FIX`: the way home had none), or younger but its anchor more than 300 m (`HOME_POS_NEAR`) from the nearest home position learned on the home network that is up (the stay was not at home). `N m from home`: that distance, whenever a home position is learned on that network. A second home on the same SSID (or the router moved) is told apart by its SSID alone, so its stays end so too until one there is proven with a fix on its link |
 | `stay home: wifi, the fix lost at the door[, unconfirmed]` | An away stay became a home stay: the home WiFi came up without a usable fix for 30 s, its last fix under 5 minutes old (lost going in) and its anchor within 300 m of a home position learned on that network. `unconfirmed`: no home position learned on it yet (a new board, a place never reached with a fix on its network, `/home_pos` lost); until a usable fix within 150 m (`STILL_EXIT`) confirms it, the home WiFi does not veto a departure, which needs what an away stay's does (back after the fix gap: one fix past 1 km, 10 within 50 m of the first out there over a minute, or a run that keeps receding; a single fix past 150 m is none) |
 | `wifi home in range` | With `WEB`, a keep-alive scan saw home: a round starts now |
 | `upload <file> … <ms> ms` / `GEO_URL redirects (N)` / `parked <file>.err` | POST time; a redirect (not followed); an unreadable track set aside |
@@ -172,17 +172,20 @@ reboot, `battery empty <V>, sleeping` when the battery ran down to
 when the track's last write failed: those lines were in RAM only;
 `…, hold release failed <error>` when dropping a stay's drift at home
 raised: the held lines were written all the same;
-`battery empty <V> at boot, sleeping` when it started under it: no
+`battery empty <V> at boot, sleeping` when it started under it
+(`…, a brownout, sleeping`: a brownout's boot, whose rise does not
+start it; one failed ADC read at boot is measured again): no
 `boot cause` line then; a wake from that sleep still low writes nothing,
 the boot after counts them on its first line, see `VBAT_CUTOFF` in
 [setup](setup.md); `…, on USB, not sleeping` under it on a USB host,
 `battery empty <V> -> <V> V at boot, charging, not sleeping` when a
-power-on's two measurements rose, `battery empty <V>, charging, not
-sleeping` while the cell stays over the first of them (until it first
+power-on's two measurements rose (not a brownout's: the cell rests back
+up off the load), `battery empty <V>, charging, not
+sleeping` while the cell stays 30 mV over the first of them (until it first
 reads 30 mV over the cutoff; said once a run of low measurements),
 `battery empty <V> at boot, charging since <V> V, not sleeping` when a
 reset while it charged (an OTA install, a memory reboot, a crash, the
-watchdog) found the cell still over that first one; `bug vbat boot
+watchdog) found the cell still 30 mV over that first one; `bug vbat boot
 <error>` when the boot's battery check raised: the logger starts all the
 same), `battery jump …`,
 `battery rise …`, `battery hold ended …`, `battery off the top …`,

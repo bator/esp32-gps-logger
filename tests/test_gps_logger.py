@@ -9553,8 +9553,8 @@ check("FIX-DIM: after a no-fix GSA round a valid RMC keeps 3D/2D; RMC V waits",
 # is None, and the diag line stays as it was. Cached for 30 s; one stray
 # measurement does not turn the verdict, the second in a row does; a failed
 # read is counted, one diag line a kind, the ADC made again, the values before
-# kept for one as for a stray one (one read the battery gone); a MemoryError and
-# a bug go on.
+# kept for one (counted apart from the stray ones), the second in a row none; a
+# MemoryError and a bug go on.
 import inspect as _vb_insp
 
 
@@ -9588,6 +9588,12 @@ def _vb_reset():
         gl._vb_said.clear()
     if hasattr(gl, "_vb_said_held"):
         gl._vb_said_held[0] = False
+
+
+def _vb_boot_args():
+    """_vbat_boot's woke and r, read as run() reads them."""
+    w_ = gl._woke()
+    return w_, gl._vb_rtc() if w_ else None
 
 
 def _vb_read(uvs):
@@ -9661,8 +9667,8 @@ _vb_reset()
 check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell's curve "
       "under load, the full discharge of 2026-11-28, 0 % at 3.00 V); cached 30 s; the charger's swing 'none, on USB'; "
       "one stray measurement kept out, the second turns it; a failed read counted, one "
-      "diag line, the ADC made again, the values before kept for one (as a stray "
-      "one's), the second none; MemoryError and bugs go on; no ADC None, diag line "
+      "diag line, the ADC made again, the values before kept for one, the second "
+      "none; MemoryError and bugs go on; no ADC None, diag line "
       "unchanged",
       _vb_ctl and _vb_ctl[0][1] == 1
       and vb_made == (gl.HELTEC_VBAT, _VbAdc.ATTN_2_5DB)
@@ -13832,9 +13838,9 @@ try:
     gl.HOME_POS_FILE = _l5d_hp
     gl._wifi_make = lambda: None         # (wifi_start: no radio)
     for kind in ("learned", "new board", "door", "late", "near", "out",
-                 "other home"):
+                 "other home", "same ssid"):
         r = _l5d[kind] = {}
-        door = kind in ("door", "near", "out", "other home")
+        door = kind in ("door", "near", "out", "other home", "same ssid")
         if kind == "late":               # (its fixes' seconds given back
             _l5d_sec = rv_sec[0]         # after: the times stay in a day)
         if os.path.exists(_l5d_hp):
@@ -13868,9 +13874,12 @@ try:
             r["left"] = not sv_active()
         elif kind == "other home":       # (another home network's place)
             gl.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h2")]
+        elif kind == "same ssid":        # (this one's, 5.5 km away)
+            gl.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h")]
         elif door:
             gl.wifi["home_pos"] = [(47.5, 19.0, "h")]
-        east = {"door": 0, "other home": 0, "near": gl.HOME_POS_NEAR - 50,
+        east = {"door": 0, "other home": 0, "same ssid": 0,
+                "near": gl.HOME_POS_NEAR - 50,
                 "out": gl.HOME_POS_NEAR + 100}.get(kind, 2200)
         r["away"] = _l5d_stay(east, 13) and not gl.log["still"]["home"]
         gl.st["valid"] = False
@@ -13958,6 +13967,12 @@ check("L-5d: a position counts only for the home network it was learned on: "
       "ended: 'home without a fix, 5500 m from home')",
       _r.get("away") and _r.get("flip") == (True, True, True)
       and _r.get("beats") == 2 and _r.get("far") == 0, _r)
+_r = _l5d["same ssid"]
+check("L-5d: a second home on the same SSID (or the router moved) is told apart "
+      "by the SSID alone (no BSSID getter in v1.29): its stay ends as the "
+      "garage's, no anchor point, until a home stay there proves its place",
+      _r.get("away") and (_r.get("flip") or ())[:2] == (False, False)
+      and _r.get("beats") == 0 and _r.get("far") == 0, _r)
 
 # HOME-POS-BOOK: the learned home positions' book-keeping. Each is kept with
 # the home network it was learned on; one within HOME_POS_NEAR of a known one
@@ -17020,6 +17035,7 @@ else:
         ("battery empty 2.97 V, sleeping, close failed OSError(28,), 40 lines "
          "lost", "batt"),
         ("battery empty 2.91 V at boot, sleeping", "batt"),
+        ("battery empty 2.92 V at boot, a brownout, sleeping", "batt"),
         ("battery empty 2.90 V at boot, on USB, not sleeping", "batt"),
         ("battery empty 2.88 -> 2.92 V at boot, charging, not sleeping", "batt"),
         ("battery empty 2.96 V at boot, charging since 2.88 V, not sleeping", "batt"),
@@ -32042,7 +32058,7 @@ def _vc_boot(cause, uvs):
         return orig_read()
     gl._vbat_read = _read
     try:
-        gl._vbat_boot()
+        gl._vbat_boot(*_vb_boot_args())
         return False
     except SystemExit:
         return True
@@ -32618,7 +32634,7 @@ def _vw_boot(cause, v, mem):
     _VbAdc.uv = _vc_uv(v)
     _vb_reset()
     try:
-        gl._vbat_boot()
+        gl._vbat_boot(*_vb_boot_args())
         slept = None
     except SystemExit:
         slept = _deepsleeps[-1] // 1000
@@ -32941,8 +32957,11 @@ class _VuMem(object):
     host = True
     fail = None
     reads = []
+    rst = 1                              # RESET_STATE_REG's cause: power-on
 
     def __getitem__(self, a):
+        if a == getattr(gl, "RESET_STATE_REG", None):
+            return 0x2A4C0 | _VuMem.rst  # (bits over the cause's 5:0)
         _VuMem.reads.append(a)
         if _VuMem.fail is not None:
             raise _VuMem.fail
@@ -32971,7 +32990,7 @@ def _vu_boot(cause, uvs, host, mem=None):
     gl._vbat_read = _read
     _vb_reset()
     try:
-        r_ = gl._vbat_boot()
+        r_ = gl._vbat_boot(*_vb_boot_args())
     except SystemExit:
         r_ = "slept"
     finally:
@@ -33342,7 +33361,7 @@ check("VBAT-USB: run(): a power-on low on a USB host starts, its line after .env
 #   the charger's hold gone. One keeps the measurement before (a stray one's
 #   rule); two in a row are none, said so ("read failed").
 # - A sign that raised said nothing: printed, a diag line a kind.
-_vr_ok = all(hasattr(gl, n_) for n_ in ("_vb_chg_rtc", "_vb_rtc_chg", "_vb_restart"))
+_vr_ok = all(hasattr(gl, n_) for n_ in ("_vb_chg_store", "_vb_chg_load", "_vb_restart"))
 _vr_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF,
              getattr(gl, "_USB_SOF", None), gl._tft, gl.flush, RTC.mem, _vu_m.deepsleep)
 vr = {}
@@ -33494,6 +33513,162 @@ check("VBAT-REVIEW: an empty-battery sign that raised is a diag line (bug tft "
       "sign), the board asleep all the same",
       _vr_ok and "bug" not in vr and vr["sign"][0] == "slept"
       and len(vr["sign"][1]) == 1 and "AttributeError" in vr["sign"][1][0], repr(vr))
+
+# VBAT-R2: what the second review of the cutoff found.
+# - A failed ADC read counted in the stray ones' count (_vb[5]): next to one
+#   stray measurement it turned the verdict ("battery none": the history, the
+#   time left, the charger's hold gone; "read failed" after one failure), and
+#   under "none" it let one battery reading turn it back. Counted apart now
+#   (_vb_err[1], failed reads in a row): one keeps the values whatever the
+#   stray count, VBAT_AGAIN in a row are none.
+# - At boot one failed read booted: a reset's charging start dropped (its boot
+#   line then took it off RTC memory, and the running cutoff slept on the
+#   charger), a low wake booted in full. Measured again now, as the running
+#   cutoff lets one go; VBAT_AGAIN in a row boot, the start kept.
+# - A brownout is a power-on to machine.reset_cause(): its boot's rise (the
+#   cell resting back up off the load) started it, and the boot browned out
+#   again before the running cutoff's first measurement. The chip's own reset
+#   cause (RESET_STATE_REG through machine.mem32, mocked here) not its
+#   power-on: no rise starts, its line says so.
+_r2_ok = all(hasattr(gl, n_) for n_ in ("_brownout", "RESET_STATE_REG", "_vb_chg_load"))
+_r2_saved = (gl._diag_write, gl.VBAT_CUTOFF, getattr(gl, "_USB_SOF", None), gl._tft,
+             RTC.mem, _vu_m.deepsleep, gl._vbat_read)
+r2 = {}
+_r2_ev = []
+
+
+def _r2_boot(cause, seq, mem, rst=1):
+    """_vbat_boot at cause, the measurements seq (V, one each; None: that
+    read fails), RTC memory mem, RESET_STATE_REG's cause rst. -> (what it
+    returned or "slept", _vb_chg, RTC memory after, the diag lines)."""
+    _r2_ev[:] = []
+    _VuMem.host, _VuMem.rst = False, rst
+    _reset_cause[0] = cause
+    RTC.mem = mem
+    seq_ = list(seq)
+    orig_ = _r2_saved[6]
+
+    def _read():
+        x_ = seq_.pop(0) if len(seq_) > 1 else seq_[0]
+        _VbAdc.fail = OSError(5, "EIO") if x_ is None else None
+        if x_ is not None:
+            _VbAdc.uv = _vc_uv(x_)
+        try:
+            return orig_()
+        finally:
+            _VbAdc.fail = None
+    gl._vbat_read = _read
+    _vb_reset()
+    try:
+        r_ = gl._vbat_boot(*_vb_boot_args())
+    except SystemExit:
+        r_ = "slept"
+    finally:
+        gl._vbat_read = orig_
+        _reset_cause[0] = 1
+        _VuMem.rst = 1
+    return r_, gl._vb_chg[0], RTC.mem, list(_r2_ev)
+
+
+try:
+    _vu_m.ADC = _VbAdc
+    _vu_m.mem32 = _VuMem()
+    _vu_m.deepsleep = _vu_ds
+    gl._diag_write = _r2_ev.append
+    gl.VBAT_CUTOFF = 3.0
+    gl._USB_SOF = True
+    gl._tft = None
+    _VuMem.host = False
+    _r2_fail = OSError(5, "EIO")
+
+    def _r2_seq(ops):
+        """_vbat at each op 31 s apart: "s" steady 3.95 V, "w" the charger's
+        swing, "f" a failed read. -> what each returned."""
+        out_ = []
+        for o_ in ops:
+            _VbAdc.fail = _r2_fail if o_ == "f" else None
+            out_.append(_vb_again(_VB_SWING if o_ == "w" else _VB_STEADY))
+        _VbAdc.fail = None
+        return out_
+    _r2_bat = _vb_read(_VB_STEADY)
+    gl._bugs.clear()
+    r2["stray_fail"] = _r2_seq("wfs")
+    _vb_read(_VB_STEADY)
+    r2["fail_stray"] = _r2_seq("fwss")
+    _vb_read(_VB_STEADY)
+    r2["fail_fail"] = _r2_seq("ffs")
+    _r2_none = _vb_read(_VB_SWING)
+    r2["none_fail"] = (_r2_none, _r2_seq("fsw"))
+    # at boot: a reset while it charged, its first read failed
+    r2["reset_one"] = _r2_boot(2, [None, 2.96], b"0\nchg 2880")
+    r2["reset_two"] = _r2_boot(2, [None, None, 2.96], b"0\nchg 2880")
+    # a low wake, its first read failed: still measured, asleep again
+    r2["wake_one"] = _r2_boot(4, [None, 2.95], b"0\nvbat 3000 2950 0 600 0")
+    r2["wake_two"] = _r2_boot(4, [None, None, 2.95], b"0\nvbat 3000 2950 0 600 0")
+    # a brownout's rise: asleep (software reset 3, the detector's 15), a true
+    # power-on's starts
+    r2["bo_sw"] = _r2_boot(1, [2.88, 2.92], b"0", rst=3)
+    r2["bo_hw"] = _r2_boot(1, [2.88, 2.92], b"0", rst=0x0F)
+    r2["pwr"] = _r2_boot(1, [2.88, 2.92], b"0", rst=1)
+    gl._USB_SOF = False
+    r2["not_s3"] = _r2_boot(1, [2.88, 2.92], b"0", rst=3)[0]
+    gl._USB_SOF = True
+    _VuMem.fail = ValueError("address")
+    r2["bo_fail"] = gl._brownout()
+    _VuMem.fail = None
+except Exception as e_:
+    r2["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    for n_ in ("ADC", "mem32"):
+        if hasattr(_vu_m, n_):
+            delattr(_vu_m, n_)
+    (gl._diag_write, gl.VBAT_CUTOFF, _r2_sof, gl._tft, RTC.mem, _vu_m.deepsleep,
+     gl._vbat_read) = _r2_saved
+    if _r2_sof is not None:
+        gl._USB_SOF = _r2_sof
+    _VuMem.host, _VuMem.fail, _VuMem.rst = True, None, 1
+    _VbAdc.fail = None
+    _vb_reset()
+    _reset_cause[0] = 1
+    gl._vb_low[:] = [0]
+    gl._vb_chg[0] = None
+_r2_b = (3.95, 0.01)
+check("VBAT-R2: a failed ADC read is counted apart from the stray measurements: "
+      "after a stray one, and before one, it keeps the values (the stray one "
+      "let go, no verdict turned); two in a row are none",
+      _r2_ok and "bug" not in r2
+      and r2["stray_fail"] == [_r2_b, _r2_b, _r2_b]
+      and r2["fail_stray"] == [_r2_b, _r2_b, _r2_b, _r2_b]
+      and r2["fail_fail"] == [_r2_b, (None, None), _r2_b], repr(r2))
+check("VBAT-R2: under the verdict none a failed read is no battery reading: one "
+      "battery measurement after it is let go as a stray one",
+      _r2_ok and "bug" not in r2 and r2["none_fail"][0][1] > gl.VBAT_SWING
+      and r2["none_fail"][1] == [r2["none_fail"][0]] * 3, repr(r2))
+check("VBAT-R2: at boot one failed read is measured again: a reset while it "
+      "charged starts with its start kept; two in a row boot, the start kept "
+      "all the same",
+      _r2_ok and "bug" not in r2
+      and r2["reset_one"][:2] == ("battery empty 2.96 V at boot, charging since "
+                                  "2.88 V, not sleeping", 2880)
+      and r2["reset_two"][:2] == (None, 2880), repr(r2))
+check("VBAT-R2: a low wake whose first read failed still sleeps, counted and "
+      "backed off (it booted in full, its wakes and backoff lost); two in a "
+      "row boot",
+      _r2_ok and "bug" not in r2
+      and r2["wake_one"][0] == "slept"
+      and r2["wake_one"][2] == b"0\nvbat 3000 2950 1 1200 2950"
+      and r2["wake_two"][0] is None, repr(r2))
+check("VBAT-R2: a brownout (a power-on to reset_cause; the chip's own cause the "
+      "software reset or the detector's) sleeps on its rise, its line says so; "
+      "a true power-on's rise starts; no ESP32-S3 or a failed read: no brownout",
+      _r2_ok and "bug" not in r2
+      and r2["bo_sw"][0] == "slept" and r2["bo_hw"][0] == "slept"
+      and r2["bo_sw"][3][:1] == ["battery empty 2.92 V at boot, a brownout, sleeping"]
+      and r2["pwr"][:2] == ("battery empty 2.88 -> 2.92 V at boot, charging, "
+                            "not sleeping", 2880)
+      and r2["not_s3"] == r2["pwr"][0] and r2["bo_fail"] is False, repr(r2))
 
 _run_ended.append(1)
 _summary()

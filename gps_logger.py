@@ -79,20 +79,17 @@ WEB_AWAY = False                         # .env WEB_AWAY=1: keep the radio on
 HELTEC_VEXT = 3                          # high: the rail of the UC6580
 HELTEC_TFT_BL = 21                       # the TFT's backlight (given to gps_tft.start)
 
-def _woke():
-    """Whether this boot is a wake from deep sleep (the battery cutoff's:
-    _vbat_sleep is the logger's only one)."""
-    try:
-        return machine.reset_cause() == machine.DEEPSLEEP_RESET
-    except Exception:                    # (a host's machine without them)
-        return False
-
 def _cause():
     """machine.reset_cause(), or None (a host's machine without it)."""
     try:
         return machine.reset_cause()
     except Exception:
         return None
+
+def _woke():
+    """Whether this boot is a wake from deep sleep (the battery cutoff's:
+    _vbat_sleep is the logger's only one)."""
+    return _cause() == getattr(machine, "DEEPSLEEP_RESET", -1)
 
 def _vext_on():
     """The GNSS's rail on, its hold released."""
@@ -148,7 +145,9 @@ VBAT_PCT = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 2, 0)
 # the charger lifts it
 VBAT_AGAIN = 2                           # measurements in a row that turn the
                                          # verdict (battery / none): one stray
-                                         # one is let go, its values not used
+                                         # one is let go, its values not used;
+                                         # so many failed reads in a row
+                                         # (counted apart) are none
 VBAT_EVERY = 60                          # s between samples of the time left
 VBAT_HIST = 31                           # samples kept: 30 min
 VBAT_SPAN = 600                          # s of samples before a time left
@@ -291,7 +290,10 @@ VBAT_BOOT_RISE = 0.03                    # V the boot's last measurement over
                                          # (VBAT_WAKE_LIFT). Nor how fast a
                                          # cell rests back up off a load: such
                                          # a rise starts too, and the load back
-                                         # takes it under the first + this
+                                         # takes it under the first + this;
+                                         # not a brownout's (RESET_STATE_REG:
+                                         # it browned out again before the
+                                         # running cutoff's first measurement)
 VBAT_SIGN = 3000                         # ms the TFT shows the empty battery
                                          # at full light before the running
                                          # cutoff's sleep (not a wake's: the
@@ -324,6 +326,21 @@ Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 # may fault, which no except catches); not tried on the board yet.
 USB_FRAME_REG = 0x60038024               # USB_SERIAL_JTAG_FRAM_NUM_REG
 USB_FRAME_GAP = 3                        # ms between its two reads (3 SOFs)
+# A brownout is a power-on to machine.reset_cause() (MicroPython 1.29's
+# modmachine.c: ESP_RST_BROWNOUT and ESP_RST_POWERON both PWRON_RESET), and
+# the boot after one rose like a charger's (the cell rests back up off the
+# load that browned it out), started and browned out again. ESP-IDF's
+# brownout interrupt (CONFIG_ESP_BROWNOUT_USE_INTR, the port's) resets the
+# system by software (RESET_REASON_CORE_SW, 3; its hint, in
+# RTC_CNTL_STORE6_REG, cleared at start-up), the detector's own reset is
+# RESET_REASON_SYS_BROWN_OUT (15): either way the chip's reset cause,
+# RTC_CNTL_RESET_CAUSE_PROCPU (bits 5:0, RO), is not its power-on,
+# RESET_REASON_CHIP_POWER_ON (1: also the EN button's, and a sag down to the
+# chip's own reset). ESP-IDF v5.5.2 soc/esp32s3 rtc_cntl_reg.h
+# RTC_CNTL_RESET_STATE_REG, DR_REG_RTCCNTL_BASE 0x60008000 + 0x38;
+# reset_reasons.h. Read through machine.mem32 on an ESP32-S3 only (as
+# USB_FRAME_REG: _USB_SOF); not tried on the board yet.
+RESET_STATE_REG = 0x60008038             # RTC_CNTL_RESET_STATE_REG
 
 def _usb_sof_chip():
     """Whether USB_FRAME_REG is there to read: MicroPython on an ESP32-S3.
@@ -873,7 +890,7 @@ def _diag_boot():
     _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V at the
     cut, the wakes still low since (they write nothing) and the last one's
     V. The charging start _vbat_boot kept goes into RTC memory in its place
-    (_vb_chg_rtc: kept through a reset), one the run before kept off."""
+    (_vb_chg_store: kept through a reset), one the run before kept off."""
     _diag_prev()
     cause = _cause()
     r = _vb_rtc()
@@ -882,7 +899,7 @@ def _diag_boot():
         machine.freq() // 1000000, py_heap()[0],
         "" if r is None else " cut %.2f wakes %d%s" % (
             r[1] / 1000, r[2], " last %.2f" % (r[4] / 1000) if r[4] else "")))
-    _vb_chg_rtc()
+    _vb_chg_store()
 
 def _idf_info():
     """(free B, largest free block B) of the ESP-IDF heap, or (None,
@@ -983,7 +1000,7 @@ def _boot_ok():
         return
     _boot_ok_done = True
     try:
-        _rtc_count(0)
+        _rtc_write(0)
     except Exception:
         pass
     try:
@@ -999,7 +1016,7 @@ def _boot_fail_bump():
                 break
             n = n * 10 + c - 48
         n += 1
-        _rtc_count(n)
+        _rtc_write(n)
     except Exception:
         pass
     return n
@@ -8333,8 +8350,9 @@ def _web_rows():
 
 _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
                                          # not, contrary measurements in a row)
-_vb_err = [0, False]                     # ADC errors since boot (status.json),
-                                         # whether the last read failed
+_vb_err = [0, 0]                         # ADC errors since boot (status.json),
+                                         # failed reads in a row (the last one
+                                         # failed: not 0)
 _vb_left = [None]                        # _vbat_fit of the last sample
 _vb_low = [0]                            # measurements in a row on the battery
                                          # under VBAT_CUTOFF (the last one's V
@@ -8364,11 +8382,11 @@ def _vbat_read():
         r = sorted(_vb[3].read_uv() for _ in range(VBAT_N))
     except (OSError, ValueError) as e:
         _vb_err[0] += 1
-        _vb_err[1] = True
+        _vb_err[1] += 1
         _vb[3] = None
         _bug_once("bug vbat %s" % repr(e)[:60], ("vbat", type(e)))
         return None, None
-    _vb_err[1] = False
+    _vb_err[1] = 0
     k = VBAT_N // 10
     return (round(r[VBAT_N // 2] * VBAT_DIV / 1e6, 2),
             round((r[-1 - k] - r[k]) * VBAT_DIV / 1e6, 2))
@@ -8380,9 +8398,12 @@ def _vbat():
     ADC (a host's tests) or after a failed read: counted (vbat_err), a diag
     line a kind, the ADC made again next time. A measurement that turns the
     verdict (battery: spread up to VBAT_SWING, or none) counts only as the
-    VBAT_AGAIN-th in a row: one stray one keeps the values before, and so
-    does a failed read (one read the battery gone: its history, the time
-    left and the charger's hold with it, "battery none" in the log). Each
+    VBAT_AGAIN-th in a row: one stray one keeps the values before. A
+    failed read keeps them too, counted apart (_vb_err[1]: it is no
+    measurement, of either verdict; in the stray ones' count one stray one
+    next to it turned the verdict, or it was "battery none" itself, the
+    history, the time left and the charger's hold gone): VBAT_AGAIN in a
+    row are none ("battery none, read failed" in the log). Each
     measurement on the battery under VBAT_CUTOFF counts in _vb_low (any
     other ends the count), the next one then VBAT_CUT_GAP s on. One on the
     battery at VBAT_CUTOFF + VBAT_BOOT_RISE or over ends the charging
@@ -8395,9 +8416,8 @@ def _vbat():
     e = _vb_err[0]
     v, w = _vbat_read()
     if v is None:
-        if _vb_err[0] != e and _vb[0] is not None and _vb[5] + 1 < VBAT_AGAIN:
-            _vb[5] += 1                  # (failed: the low count goes on)
-            return _vb[0], _vb[1]
+        if _vb_err[0] != e and _vb[0] is not None and _vb_err[1] < VBAT_AGAIN:
+            return _vb[0], _vb[1]        # (failed: the low count goes on)
         _vb[0] = _vb[1] = None
         _vb_low[0] = 0
         return None, None
@@ -8409,7 +8429,7 @@ def _vbat():
         if (ok and _vb_chg[0] is not None
                 and _mv(v) >= _mv(VBAT_CUTOFF) + _mv(VBAT_BOOT_RISE)):
             _vb_chg[0] = None
-            _vb_chg_rtc()
+            _vb_chg_store()
     if _vb[4] is None or ok == _vb[4] or _vb[5] + 1 >= VBAT_AGAIN or _vb[0] is None:
         _vb[0], _vb[1], _vb[4], _vb[5] = v, w, ok, 0
     else:
@@ -8508,8 +8528,8 @@ def _vb_flush(t, now=False):
     once, before a line said or the cutoff's sleep); all of them, so the
     log keeps that order and its last line is the last change."""
     p = sorted((s[3], k) for k, s in _vb_said.items() if s[2] is not None)
-    if not p or not (now or [1 for _, k in p
-                             if t - _vb_said[k][0] >= VBAT_SAY_GAP]):
+    if not p or not (now or any(t - _vb_said[k][0] >= VBAT_SAY_GAP
+                                for _, k in p)):
         return
     for _, k in p:
         s = _vb_said[k]
@@ -8624,22 +8644,24 @@ def _vb_sample(t):
         del _vb_hist[0]
     k = VBAT_RISE_N
     m = [_vbat_mv(x) for _, x in _vb_hist[-2 * k:]]
-    if len(m) == 2 * k and sum(m[k:]) - sum(m[:k]) >= VBAT_RISE_MV * k:
-        b = sum(m[:k]) // k              # topped up, under VBAT_JUMP_MV
+    ls, ln = sum(m[-k:]), len(m[-k:])    # the last k (fewer at the start)
+    up = ls - sum(m[:-k]) if len(m) == 2 * k else None
+    if up is not None and up >= VBAT_RISE_MV * k:   # (over the k before)
+        b = (ls - up) // k               # topped up, under VBAT_JUMP_MV
         if held:
             b = min(b, _vb_rise[1])      # (the same lift still climbing)
         else:
             _vb_say("battery rise %d mV, %.2f V, time left held"
-                    % ((sum(m[k:]) - sum(m[:k])) // k, _vbat_v(p)), t, True)
+                    % (up // k, _vbat_v(p)), t, True)
         _vb_rise[0], _vb_rise[1] = t, b
-    elif held and sum(m[-k:]) < _vb_rise[1] * len(m[-k:]):
+    elif held and ls < _vb_rise[1] * ln:
         # under where it was before the lift: no charger. A settling after
         # a top-up falls 2-3 points itself (VBAT_DROP would end the hold
         # there), but the charger holds it over its start (on USB at rest
         # 4.06-4.07 V); a load's step up is gone at the cell's fall
         _vb_rise[0] = None
         _vb_say("battery hold ended: %d mV, under %d mV where the lift began"
-                % (sum(m[-k:]) // len(m[-k:]), _vb_rise[1]), t, False)
+                % (ls // ln, _vb_rise[1]), t, False)
     _vb_left[0] = _vbat_fit()
 
 def _rtc_mem():
@@ -8649,11 +8671,28 @@ def _rtc_mem():
     m = machine.RTC().memory().split(b"\x00", 1)[0].split(b"\n", 1)
     return m if len(m) == 2 else [m[0], b""]
 
-def _rtc_count(n):
-    """The boot-fail count n into RTC memory, the cutoff's line kept.
-    Raises without RTC memory."""
-    t = _rtc_mem()[1]
-    machine.RTC().memory(b"%d" % n + (b"\n" + t if t else b""))
+def _rtc_write(n=None, t=None):
+    """RTC memory: the boot-fail count n (None: the one there kept), then t
+    (bytes) after its line (None: what is there kept; b"": nothing after
+    it). Raises without RTC memory."""
+    m = _rtc_mem()
+    c = m[0] if n is None else b"%d" % n
+    t = m[1] if t is None else t
+    machine.RTC().memory(c + b"\n" + t if t else c)
+
+def _rtc_tail(tag, n):
+    """The n whole numbers (none under 0) after tag on RTC memory's line
+    after the boot-fail count's, or None (none, not its form, no RTC
+    memory)."""
+    try:
+        f = _rtc_mem()[1].split()
+        if len(f) == n + 1 and f[0] == tag:
+            r = tuple(int(x) for x in f[1:])
+            if min(r) >= 0:
+                return r
+    except Exception:
+        pass
+    return None
 
 def _vb_rtc():
     """The cutoff's state in RTC memory, the line after the boot-fail
@@ -8661,50 +8700,27 @@ def _vb_rtc():
     and resets, not a power-off): (cutoff mV, mV at the cut, low wakes
     since, s of the sleep it woke from, mV of the last low wake or 0), or
     None (none, not its form, no RTC memory)."""
-    try:
-        f = _rtc_mem()[1].split()
-        if len(f) == 6 and f[0] == b"vbat":
-            r = tuple(int(x) for x in f[1:])
-            if min(r) >= 0 and r[0] and r[3]:
-                return r
-    except Exception:
-        pass
-    return None
+    r = _rtc_tail(b"vbat", 5)
+    return r if r and r[0] and r[3] else None
 
-def _rtc_rest(t):
-    """t (bytes) into RTC memory after the boot-fail count's line (kept),
-    or nothing after it (b""). Never raises."""
-    try:
-        c = _rtc_mem()[0]
-        machine.RTC().memory(c + b"\n" + t if t else c)
-    except Exception:
-        pass
-
-def _vb_rtc_set(r):
-    """The cutoff's state r (_vb_rtc) into RTC memory after the boot-fail
-    count's line (kept), or taken off (None). Never raises."""
-    _rtc_rest(b"" if r is None else b"vbat %d %d %d %d %d" % r)
-
-def _vb_chg_rtc():
+def _vb_chg_store():
     """_vb_chg into RTC memory after the boot-fail count's line ("chg
     <mV>"), or taken off (None): a reset while it runs (an OTA install, a
     memory reboot, a crash, the watchdog) is no power-on, and its boot's
     two measurements on a steady charge rise no VBAT_BOOT_RISE: it slept on
     the charger, the first wake's line the full resume (half an hour at
     least, the installed build asleep before its first check). _vbat_boot
-    reads it (_vb_rtc_chg). Never raises."""
-    _rtc_rest(b"" if _vb_chg[0] is None else b"chg %d" % _vb_chg[0])
-
-def _vb_rtc_chg():
-    """The charging start a reset kept (_vb_chg_rtc), mV, or None (none,
-    not its form, no RTC memory)."""
+    reads it (_vb_chg_load). Never raises."""
     try:
-        f = _rtc_mem()[1].split()
-        if len(f) == 2 and f[0] == b"chg" and int(f[1]) > 0:
-            return int(f[1])
+        _rtc_write(t=b"" if _vb_chg[0] is None else b"chg %d" % _vb_chg[0])
     except Exception:
         pass
-    return None
+
+def _vb_chg_load():
+    """The charging start a reset kept (_vb_chg_store), mV, or None (none,
+    not its form, no RTC memory)."""
+    r = _rtc_tail(b"chg", 1)
+    return r[0] if r and r[0] else None
 
 def _vbat_sleep(r):
     """The cutoff's state r into RTC memory (_vb_rtc: the wake reads it),
@@ -8713,7 +8729,10 @@ def _vbat_sleep(r):
     on once _vbat_boot let the board boot), then deep sleep for r's s: the
     wake is a boot (cause DEEPSLEEP, _vbat_boot). Never returns on the
     board."""
-    _vb_rtc_set(r)
+    try:
+        _rtc_write(t=b"vbat %d %d %d %d %d" % r)
+    except Exception:
+        pass
     try:
         Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=True)
     except Exception:
@@ -8735,14 +8754,31 @@ def _usb_host():
     except Exception:
         return None
 
+def _brownout():
+    """Whether a power-on boot (reset_cause PWRON_RESET) was a brownout:
+    the chip's own reset cause (RESET_STATE_REG) not its power-on. False
+    where it cannot be read (not an ESP32-S3, no machine.mem32: a host's
+    tests). Never raises."""
+    m = getattr(machine, "mem32", None)
+    if m is None or not _USB_SOF:
+        return False
+    try:
+        return m[RESET_STATE_REG] & 0x3F != 1
+    except Exception:
+        return False
+
+def _vb_over(v, c):
+    """Whether v V is more than VBAT_BOOT_RISE over c mV (the charger: the
+    boot's rise, its start kept in _vb_chg); False when c is None."""
+    return c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE)
+
 def _vbat_kept(v):
     """Why the cutoff does not sleep at v V under the line, or None:
     "charging", the cell still over the boot's first measurement +
     VBAT_BOOT_RISE after that rise let it start (_vb_chg, a lift wake's
     last low wake; until the cell read over the line), or "on USB", a
     host's SOFs (_usb_host)."""
-    c = _vb_chg[0]
-    if c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE):
+    if _vb_over(v, _vb_chg[0]):
         return "charging"
     if _usb_host():
         return "on USB"
@@ -8816,7 +8852,7 @@ def _vbat_cut(v):
         _vbat_sign(_tft)
     _vbat_sleep((_mv(VBAT_CUTOFF), _mv(v), 0, VBAT_WAKE, 0))
 
-def _vbat_boot(woke=None, r=None):
+def _vbat_boot(woke, r):
     """At boot, first (run(): right after the watchdog, before any other
     init or flash access): VBAT_AGAIN measurements VBAT_BOOT_GAP ms apart,
     all on the battery (spread up to VBAT_SWING: never USB without one) and
@@ -8833,23 +8869,26 @@ def _vbat_boot(woke=None, r=None):
     then kept for the running cutoff (_vb_chg: charging while over it).
     Still low, the wake is counted and its reading kept, the next sleep
     twice the last, VBAT_WAKE_MAX at most. One measurement over the line,
-    or none (no ADC, a failed read), boots. Under it, it boots too on a
-    power-on whose last measurement rose VBAT_BOOT_RISE over its first
-    (the charger: _vb_chg keeps the first for the running cutoff), and on
-    a USB host's SOFs (_usb_host, after the measurements: a second and more
-    into the boot, a host's enumeration of a woken board is done by then,
-    estimated). A reset that is neither a power-on nor a wake (an OTA
-    install, a memory reboot, a crash, the watchdog) takes the charging
-    start the run before kept (_vb_rtc_chg) as a rise's first: the cell
-    more than VBAT_BOOT_RISE over it starts, it kept. -> the diag line of
+    or none (no ADC; VBAT_AGAIN failed reads in a row), boots (a reset's
+    charging start kept): one failed read is measured again VBAT_BOOT_GAP
+    on, as the running cutoff lets one go (_vbat; it booted, the charging
+    start dropped, a wake's state with the running cutoff's first sleep).
+    Under it, it boots too on a power-on whose last measurement rose
+    VBAT_BOOT_RISE over its first (the charger: _vb_chg keeps the first
+    for the running cutoff), not a brownout's (_brownout: the cell rests
+    back up off the load, and the boot browned out again; its line says
+    so), and on a USB host's SOFs (_usb_host, after the measurements: a
+    second and more into the boot, a host's enumeration of a woken board
+    is done by then, estimated). A reset that is neither a power-on nor a
+    wake (an OTA install, a memory reboot, a crash, the watchdog) takes
+    the charging start the run before kept (_vb_chg_load) as a rise's
+    first: the cell more than VBAT_BOOT_RISE over it starts, it kept. -> the diag line of
     such a start, said by run() (a wake writes nothing first), or None.
     woke and r as run() read them (_woke, _vb_rtc: .env read when r is
-    None), or read here (woke None)."""
+    None)."""
     _vb_chg[0] = None
-    if woke is None:
-        woke = _woke()
-        r = _vb_rtc() if woke else None
-    c = None if woke or _cause() == getattr(machine, "PWRON_RESET", 1) else _vb_rtc_chg()
+    pwr = not woke and _cause() == getattr(machine, "PWRON_RESET", 1)
+    c = None if woke or pwr else _vb_chg_load()
     cut = _mv(VBAT_CUTOFF) if r is None else r[0]
     if not cut:
         return None
@@ -8860,26 +8899,38 @@ def _vbat_boot(woke=None, r=None):
             lim = min(lim, max(r[4] + _mv(VBAT_WAKE_LIFT),
                                cut + _mv(VBAT_BOOT_RISE)))
     v = v0 = None
-    for i in range(VBAT_AGAIN):
-        if i:
+    n = f = 0                            # measurements, failed reads in a row
+    while n < VBAT_AGAIN:
+        if n or f:
             time.sleep_ms(VBAT_BOOT_GAP)
             feed()
+        e = _vb_err[0]
         x, w = _vbat_read()
-        if x is None or w > VBAT_SWING or _mv(x) >= lim:
-            if x is not None and w <= VBAT_SWING:
-                if _mv(x) < top:
-                    _vb_chg[0] = r[4]    # (the lift: the charger)
-                elif c is not None and _mv(x) - c > _mv(VBAT_BOOT_RISE):
-                    _vb_chg[0] = c       # (still charging: kept)
+        if x is None:
+            f += 1
+            if _vb_err[0] == e or f >= VBAT_AGAIN:   # (no ADC: a host's)
+                _vb_chg[0] = c           # (a reset's start kept)
+                return None
+            continue
+        f = 0
+        if w > VBAT_SWING:               # (USB without a battery)
+            return None
+        if _mv(x) >= lim:
+            if _mv(x) < top:
+                _vb_chg[0] = r[4]        # (the lift: the charger)
+            elif _vb_over(x, c):
+                _vb_chg[0] = c           # (still charging: kept)
             return None
         if v0 is None:
             v0 = x
         v = x
-    if c is not None and _mv(v) - c > _mv(VBAT_BOOT_RISE):
+        n += 1
+    if _vb_over(v, c):
         _vb_chg[0] = c
         return ("battery empty %.2f V at boot, charging since %.2f V, not sleeping"
                 % (v, c / 1000))
-    if not woke and _mv(v) - _mv(v0) > _mv(VBAT_BOOT_RISE):
+    bo = pwr and _brownout()
+    if not woke and not bo and _vb_over(v, _mv(v0)):
         _vb_chg[0] = _mv(v0)
         return "battery empty %.2f -> %.2f V at boot, charging, not sleeping" % (v0, v)
     if _usb_host():
@@ -8887,7 +8938,8 @@ def _vbat_boot(woke=None, r=None):
     if r is None:
         r = (cut, _mv(v), 0, VBAT_WAKE, 0)
         if not woke:
-            _diag_write("battery empty %.2f V at boot, sleeping" % v)
+            _diag_write("battery empty %.2f V at boot%s, sleeping"
+                        % (v, ", a brownout" if bo else ""))
             _vbat_sign(None, VBAT_SIGN_BOOT, TFT_LIGHT)
     if woke:
         r = (r[0], r[1], r[2] + 1, min(r[3] * 2, VBAT_WAKE_MAX), _mv(v))
