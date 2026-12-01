@@ -33940,6 +33940,273 @@ check("VBAT-R3: the running cutoff's low count goes on over a failed read (aslee
       and r3["wfw"][:2] == [_r2_b, _r2_b] and r3["wfw"][2][1] > gl.VBAT_SWING,
       repr(r3))
 
+# VBAT-R4: what the fourth review of the cutoff found.
+# - A brownout's boot took a wake's line (cutoff + VBAT_RESUME) at any
+#   charge: one glitch (the SH1.25 plug jolted, a slow power-up) at 3.45 V,
+#   20 %, slept until the charger, writing and showing nothing. Its first
+#   reading under the cutoff + VBAT_BO_BAND takes it now; at the band or
+#   over, the power-on's line (the cutoff).
+# - Its failed read wrote its bug line (it writes nothing): kept in
+#   _vb_bug as a wake's, said by run() once it boots.
+# - The import turned the GNSS's rail on for it (only a wake kept it off):
+#   the receiver, its LNA and the TFT on from the import to its sleep, the
+#   cell at its weakest. Off now (_dark), the UART's TX an input, both
+#   given back by run() once it boots.
+# - Untested: the boot's measurements VBAT_BOOT_GAP apart (the mock gave one
+#   a call, whatever the clock), their count, the watchdog fed between them;
+#   a brownout with a reset's charging start in RTC memory; the charging
+#   wait's end at the cutoff + VBAT_BOOT_RISE exactly, and a wide one not.
+_r4_ok = _r3_ok and hasattr(gl, "VBAT_BO_BAND") and hasattr(gl, "_dark")
+_r4_saved = (gl._diag_write, gl.VBAT_CUTOFF, getattr(gl, "_USB_SOF", None), gl._tft,
+             RTC.mem, _vu_m.deepsleep, gl._vbat_sign, gl._wdt, gl._vbat_read,
+             gl._diag_boot, gl.ENV_FILE)
+r4 = {}
+
+
+class _R4Wdt(object):
+    def feed(self):
+        _r2_ev.append(("feed", _clock[0]))
+
+
+try:
+    _vu_m.ADC = _VbAdc
+    _vu_m.mem32 = _VuMem()
+    _vu_m.deepsleep = _vu_ds
+    gl._diag_write = _r2_ev.append
+    gl._vbat_sign = lambda *a: _r2_ev.append(("sign",) + a)
+    gl.VBAT_CUTOFF = 3.0
+    gl._USB_SOF = True
+    gl._tft = None
+    _VuMem.host = False
+    # a brownout's boot over the band: the power-on's line; under it a
+    # wake's; the first measurement on the battery decides
+    r4["bo_345"] = _r2_boot(1, [3.45, 3.45], b"0", rst=3)
+    r4["bo_band"] = _r2_boot(1, [3.20], b"0", rst=0x0F)[0]
+    r4["bo_under"] = _r2_boot(1, [3.19], b"0", rst=3)
+    r4["bo_first"] = _r2_boot(1, [3.10, 3.25], b"0", rst=3)[:3:2]
+    r4["bo_fail_over"] = _r2_boot(1, [None, 3.45], b"0", rst=3)[0]
+    r4["bo_wide_over"] = _r2_boot(1, [("w", 3.0), 3.45], b"0", rst=3)[0]
+    gl.VBAT_CUTOFF = 2.9
+    r4["bo_290"] = (_r2_boot(1, [3.10], b"0", rst=3)[0],
+                    _r2_boot(1, [3.09], b"0", rst=3)[:3:2])
+    gl.VBAT_CUTOFF = 3.0
+    # a brownout's failed read: not written, kept for run(); under the line
+    # asleep, over it booted (run() says it)
+    gl._bugs.clear()
+    gl._vb_bug[0] = None
+    r4["bo_fail"] = _r2_boot(1, [None, 2.95], b"0", rst=3)
+    r4["bo_fail_bug"] = (gl._vb_bug[0] is not None
+                         and gl._vb_bug[0][0].startswith("bug vbat OSError"))
+    gl._vb_bug[0] = None
+    r4["pwr_fail"] = _r2_boot(1, [None, 2.95], b"0", rst=1)[3]
+    gl._bugs.clear()
+    # a brownout with a reset's charging start in RTC memory: asleep, the
+    # start not its (a power-on's); the reset starts by it
+    r4["bo_chg"] = _r2_boot(1, [2.98, 2.98], b"0\nchg 2880", rst=3)
+    r4["reset_chg"] = _r2_boot(2, [2.98, 2.98], b"0\nchg 2880")
+    # the boot's measurements: VBAT_BOOT_GAP apart on the clock, the watchdog
+    # fed after the gap; a charger's rise of 40 mV a second starts a power-on
+    # (no gap: no rise), a low wake reads VBAT_AGAIN measurements, no more
+    _r4_reads = []
+    _r4_orig = _r4_saved[8]
+
+    def _r4_read(*a):
+        _r4_reads.append(_clock[0])
+        _r2_ev.append(("read", _clock[0]))
+        _VbAdc.uv = _vc_uv(2.88 + 0.04 * (_clock[0] - _r4_t0[0]) / 1000.0)
+        return _r4_orig(*a)
+
+    def _r4_boot(cause, mem):
+        _r4_reads[:] = []
+        _r2_ev[:] = []
+        _VbAdc.made[:] = []
+        _r4_t0[0] = _clock[0]
+        _reset_cause[0] = cause
+        RTC.mem = mem
+        _vb_reset()
+        _r4_n = [0]
+        _r4_ru = _VbAdc.read_uv
+
+        def _cnt(self_):
+            _r4_n[0] += 1
+            return _r4_ru(self_)
+        _VbAdc.read_uv = _cnt
+        try:
+            r_ = gl._vbat_boot(*_vb_boot_args())
+        except SystemExit:
+            r_ = "slept"
+        finally:
+            _VbAdc.read_uv = _r4_ru
+            _reset_cause[0] = 1
+        return (r_, [t_ - _r4_t0[0] for t_ in _r4_reads], _r4_n[0],
+                [(e_[0], e_[1] - _r4_t0[0]) for e_ in _r2_ev
+                 if isinstance(e_, tuple) and e_[0] in ("read", "feed")])
+    _r4_t0 = [0]
+    gl._vbat_read = _r4_read
+    gl._wdt = _R4Wdt()
+    r4["gap_pwr"] = _r4_boot(1, b"0")
+    r4["gap_wake"] = _r4_boot(4, b"0\nvbat 3000 2950 0 600 0")[1:3]
+    gl._vbat_read = _r4_orig
+    gl._wdt = _r4_saved[7]
+    # the charging wait ends at the cutoff + VBAT_BOOT_RISE exactly, not 10
+    # mV under; a wide measurement over it (the charger's swing, its median
+    # 3.11 V) does not end it
+    _r4_end = []
+    for x_, w_ in ((3.03, False), (3.02, False), (3.20, True)):
+        RTC.mem = b"0\nchg 2880"
+        gl._vb_chg[0] = 2880
+        _VbAdc.uv = _vc_uv(x_, w_)
+        _vb_reset()
+        gl._vb_low[:] = [0]
+        gl._vbat()
+        _r4_end.append((gl._vb_chg[0], RTC.mem))
+    r4["chg_end"] = _r4_end
+    gl._vb_chg[0] = None
+    # run(): a brownout's boot that goes on turns Vext on and gives the
+    # UART its TX back
+    _r4_env = os.path.join(diag_dir, "r4.env")
+    with open(_r4_env, "w") as f_:
+        f_.write("VBAT_CUTOFF=3.0\nDIAG=60\n")
+    gl.ENV_FILE = _r4_env
+    _r4_ui = "init" in vars(gl._rcv.uart)   # (the mock's: none, or a check's)
+    _r4_uo = getattr(gl._rcv.uart, "init", None)
+
+    def _r4_db():
+        _r2_ev.append("diag_boot")
+        raise _VwStop()
+    gl._diag_boot = _r4_db
+    gl._rcv.uart.init = lambda *a, **k: _r2_ev.append(("uart_init", k))
+    _r2_ev[:] = []
+    _pin_levels[:] = []
+    RTC.mem = b"0"
+    _reset_cause[0] = 1
+    _VuMem.rst = 3
+    _VbAdc.uv = _vc_uv(3.45)
+    _vb_reset()
+    gl._wdt = None
+    try:
+        gl.run()
+        _r2_ev.append("returned")
+    except SystemExit as e_:
+        _r2_ev.append(("exit", str(e_)))
+    except _VwStop:
+        pass
+    finally:
+        _VuMem.rst = None
+        if _r4_ui:
+            gl._rcv.uart.init = _r4_uo
+        else:
+            del gl._rcv.uart.init
+    r4["run"] = ([lv[1] for lv in _pin_levels if lv[0] == gl.HELTEC_VEXT],
+                 [e_ for e_ in _r2_ev if e_ == "diag_boot"
+                  or isinstance(e_, tuple) and e_[0] in ("uart_init", "exit")])
+except Exception as e_:
+    r4["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    for n_ in ("ADC", "mem32"):
+        if hasattr(_vu_m, n_):
+            delattr(_vu_m, n_)
+    (gl._diag_write, gl.VBAT_CUTOFF, _r4_sof, gl._tft, RTC.mem, _vu_m.deepsleep,
+     gl._vbat_sign, gl._wdt, gl._vbat_read, gl._diag_boot, gl.ENV_FILE) = _r4_saved
+    if _r4_sof is not None:
+        gl._USB_SOF = _r4_sof
+    _VuMem.host, _VuMem.fail, _VuMem.rst = True, None, None
+    _VbAdc.fail = None
+    _vb_reset()
+    _reset_cause[0] = 1
+    gl._vb_low[:] = [0]
+    gl._vb_chg[0] = None
+    if hasattr(gl, "_vb_bug"):
+        gl._vb_bug[0] = None
+# The import on a brownout's boot: an ESP32-S3 (sys.platform, os.uname), the
+# chip's own cause the brownout interrupt's software reset; then a true
+# power-on, then the host's import back
+_r4_imp = {}
+_r4_os = (sys.platform, os.uname, getattr(sys.modules["machine"], "mem32", None))
+try:
+    sys.platform = "esp32"
+    os.uname = lambda: types.SimpleNamespace(
+        machine="Heltec Wireless Tracker with ESP32S3")
+    sys.modules["machine"].mem32 = _VuMem()
+    for rst_ in (3, 1):
+        _VuMem.rst = rst_
+        _reset_cause[0] = 1
+        _pin_levels[:] = []
+        _pin_modes[:] = []
+        try:
+            gl = _reload_logger()
+        finally:
+            _reset_cause[0] = 1
+        _r4_imp[rst_] = ([lv[1] for lv in _pin_levels if lv[0] == gl.HELTEC_VEXT],
+                         [m_ for n_, m_ in _pin_modes if n_ == gl._rcv.GPS_TX])
+except Exception as e_:
+    _r4_imp["bug"] = repr(e_)
+    import traceback
+    traceback.print_exc()
+finally:
+    sys.platform, os.uname = _r4_os[0], _r4_os[1]
+    if _r4_os[2] is None:
+        if hasattr(sys.modules["machine"], "mem32"):
+            delattr(sys.modules["machine"], "mem32")
+    else:
+        sys.modules["machine"].mem32 = _r4_os[2]
+    _VuMem.rst = None
+    gl = _reload_logger()
+check("VBAT-R4: a brownout's boot whose first measurement on the battery is at "
+      "the cutoff + VBAT_BO_BAND or over boots on the power-on's line (a "
+      "glitch at 3.45 V slept until the charger); under it a wake's line, "
+      "the first measurement deciding (a failed read or a wide one not)",
+      _r4_ok and "bug" not in r4
+      and r4["bo_345"] == (None, None, b"0", [])
+      and r4["bo_band"] is None
+      and r4["bo_under"] == ("slept", None, b"0\nvbat 3000 3190 0 600 0 1", [])
+      and r4["bo_first"] == ("slept", b"0\nvbat 3000 3250 0 600 0 1")
+      and r4["bo_fail_over"] is None and r4["bo_wide_over"] is None
+      and r4["bo_290"] == (None, ("slept", b"0\nvbat 2900 3090 0 600 0 1")),
+      repr(r4))
+check("VBAT-R4: a brownout's failed read is not written: under the line it "
+      "sleeps with no diag line, the bug line kept for run(); a power-on's "
+      "is written as before",
+      _r4_ok and "bug" not in r4
+      and r4["bo_fail"] == ("slept", None, b"0\nvbat 3000 2950 0 600 0 1", [])
+      and r4["bo_fail_bug"]
+      and len(r4["pwr_fail"]) == 3 and r4["pwr_fail"][0].startswith("bug vbat OSError")
+      and r4["pwr_fail"][1] == "battery empty 2.95 V at boot, sleeping", repr(r4))
+check("VBAT-R4: a brownout does not go by a reset's charging start in RTC "
+      "memory (asleep, nothing written); the reset starts by it",
+      _r4_ok and "bug" not in r4
+      and r4["bo_chg"] == ("slept", None, b"0\nvbat 3000 2980 0 600 0 1", [])
+      and r4["reset_chg"] == ("battery empty 2.98 V at boot, charging since 2.88 V, "
+                              "not sleeping", 2880, b"0\nchg 2880", []), repr(r4))
+check("VBAT-R4: the boot's measurements are VBAT_BOOT_GAP apart on the clock, "
+      "VBAT_AGAIN of VBAT_N reads, the watchdog fed after the gap: a charger's "
+      "rise over the gap starts a power-on; a low wake reads no more",
+      _r4_ok and "bug" not in r4
+      and r4["gap_pwr"][0] == "battery empty 2.88 -> 2.92 V at boot, charging, "
+                              "not sleeping"
+      and r4["gap_pwr"][1] == [i_ * gl.VBAT_BOOT_GAP for i_ in range(gl.VBAT_AGAIN)]
+      and r4["gap_pwr"][2] == gl.VBAT_AGAIN * gl.VBAT_N
+      and r4["gap_pwr"][3][:3] == [("read", 0), ("feed", gl.VBAT_BOOT_GAP),
+                                   ("read", gl.VBAT_BOOT_GAP)]
+      and r4["gap_wake"] == ([i_ * gl.VBAT_BOOT_GAP for i_ in range(gl.VBAT_AGAIN)],
+                             gl.VBAT_AGAIN * gl.VBAT_N), repr(r4))
+check("VBAT-R4: the charging wait ends at a measurement of the cutoff + "
+      "VBAT_BOOT_RISE exactly (taken off RTC memory), not 10 mV under it, nor "
+      "at a wide one over it",
+      _r4_ok and "bug" not in r4
+      and r4["chg_end"] == [(None, b"0"), (2880, b"0\nchg 2880"),
+                            (2880, b"0\nchg 2880")], repr(r4))
+check("VBAT-R4: the import keeps the GNSS's rail off on a brownout's boot (the "
+      "UART's TX an input), on at a true power-on; run() turns it on and "
+      "gives the TX back once the brownout's boot goes on",
+      _r4_ok and "bug" not in r4 and "bug" not in _r4_imp
+      and _r4_imp.get(3) == ([0], [Pin.IN]) and _r4_imp.get(1) == ([1], [])
+      and r4["run"][0] == [1]
+      and r4["run"][1] == [("uart_init", {"tx": 34, "rx": 33}), "diag_boot"],
+      repr((r4, _r4_imp)))
+
 _run_ended.append(1)
 _summary()
 sys.exit(1 if failed else 0)

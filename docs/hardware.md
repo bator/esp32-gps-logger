@@ -9,8 +9,8 @@ firmware R6.0.0.0Build3700.
 
 | Function | GPIO |
 |----------|------|
-| UC6580 TX → ESP RX / ESP TX → UC6580 RX, 115200 baud (UART1; on the battery cutoff's wake TX is an input until Vext is on: idle high it drove the unpowered receiver) | 33 / 34 |
-| Vext: high powers the UC6580, its LNA and the TFT (held low through the battery cutoff's deep sleep, and on its wake until the battery check lets it boot) | 3 |
+| UC6580 TX → ESP RX / ESP TX → UC6580 RX, 115200 baud (UART1; on the battery cutoff's wake, and on a brownout's boot, TX is an input until Vext is on: idle high it drove the unpowered receiver) | 33 / 34 |
+| Vext: high powers the UC6580, its LNA and the TFT (held low through the battery cutoff's deep sleep, and on its wake or a brownout's boot until the battery check lets it boot) | 3 |
 | Battery voltage: VBAT through 390k/100k (×4.9) / divider on (high) | 1 / 2 |
 | TFT (ST7735S, 160×80): SCK / MOSI / CS / DC / RST / backlight | 41 / 42 / 38 / 40 / 39 / 21 |
 | Boot bypass → GND (GPIO0, the button, is the download mode) | 7 |
@@ -46,8 +46,8 @@ firmware R6.0.0.0Build3700.
   logs (a gauge, amber from 70%, red from 90%; the time assumes moving at 1 Hz,
   standing costs next to nothing). The speed is on the status page and in
   `status.json`. It never scrolls. Before the battery cutoff's sleep (while it runs, or at a
-  power-on boot under the cutoff, not a brownout's) the whole panel is an empty battery, a red outline with `0%`, running at
-  full light for 3 s (`VBAT_SIGN`), at a power-on boot for 1 s at 30 % (`VBAT_SIGN_BOOT`: `TFT_LIGHT`'s default; `.env` is read for the cutoff, its `TFT_LIGHT` not applied yet), then dark. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
+  power-on or a reset's boot under the cutoff, not a wake's nor a brownout's) the whole panel is an empty battery, a red outline with `0%`, running at
+  full light for 3 s (`VBAT_SIGN`), at such a boot for 1 s at 30 % (`VBAT_SIGN_BOOT`: `TFT_LIGHT`'s default; `.env` is read for the cutoff, its `TFT_LIGHT` not applied yet), then dark. The backlight (the one part that wears) is a 2 kHz PWM: `TFT_LIGHT`
   per cent (default 30) by day, dark once a stay has lasted `TFT_IDLE` seconds (default 300:
   the board has not moved, so nobody looks at it; on the home network with no usable fix
   for 30 s, say on a desk indoors, counts as a stay too), and dim again when it moves. It

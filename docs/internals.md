@@ -644,8 +644,9 @@ home.
   every boot), the GNSS off, and sleeps
   again 20, 40, then 60 minutes; it boots at 0.5 V over the cutoff (4.0 V
   at most), 0.1 V over the wake before (the charger; never under the
-  cutoff + 30 mV), or on a USB host's SOF frames. On a wake the UART's
-  TX (idle high) is an input until Vext is on, so it does not drive the
+  cutoff + 30 mV), or on a USB host's SOF frames. On a wake, and on a
+  brownout's boot, the import keeps the GNSS's rail off and the UART's
+  TX (idle high) an input until Vext is on, so it does not drive the
   unpowered receiver. A charging start (a power-on's rise, a wake's
   lift) keeps the running cutoff waiting while the cell stays 30 mV over
   the reading it rose from, until the cell first reads 30 mV over the
@@ -657,13 +658,18 @@ home.
   reset cause, `RTC_CNTL_RESET_STATE_REG` read through `machine.mem32`,
   is not its power-on; not tried on the board yet): off the load that
   browned it out the cell rests back up, and the boot browned out again
-  before the running cutoff's first measurement, writing. Its line is a
-  first wake's (0.5 V over the cutoff), its rise no start, and under the
-  line it writes nothing and shows no sign (each could brown it out
-  again, a line each boot); the boot line after counts them
-  (`brownouts N`, the sixth number of the cutoff's line in RTC memory).
+  before the running cutoff's first measurement, writing. When its first
+  measurement is under the cutoff + 0.2 V (`VBAT_BO_BAND`) its line is a
+  first wake's (0.5 V over the cutoff), its rise no start (nor a reset's
+  charging start kept), and under the line it writes nothing and shows
+  no sign (each could brown it out again, a line each boot); the boot
+  line after counts them (`brownouts N`, the sixth number of the
+  cutoff's line in RTC memory). At the band or over it boots as a
+  power-on: a glitch (the plug jolted), not the cell, which with a
+  wake's line slept at 3.45 V, 20 %, until the charger.
   One failed ADC read at boot, or one over the 0.5 V spread, is measured
-  again a second on, as the running cutoff lets one go; two in a row
-  boot (a reset's charging start kept). A wake's failed read is said once
-  it boots (a wake writes nothing). A bug in that
+  again a second on, as the running cutoff lets one go; two failed reads
+  in a row boot (a reset's charging start kept), two over the spread too
+  (USB without a battery, the start dropped). A wake's or a brownout's
+  failed read is said once it boots (they write nothing). A bug in that
   check is a `bug vbat boot` line, and the logger starts. See `VBAT_CUTOFF` in [setup](setup.md).

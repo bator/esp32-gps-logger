@@ -95,12 +95,80 @@ def _vext_on():
     """The GNSS's rail on, its hold released."""
     Pin(HELTEC_VEXT, Pin.OUT, value=1, hold=False)
 
+# The USB-C socket is the chip's USB Serial/JTAG (boards/GPS_LOGGER_S3: no
+# TinyUSB). A USB host sends it a SOF every 1 ms on full speed, and it keeps
+# the 11-bit frame number of the last one in USB_SERIAL_JTAG_FRAM_NUM_REG
+# (ESP32-S3 TRM, USB Serial/JTAG Controller: SOF_FRAME_INDEX, bits 10:0, RO;
+# ESP-IDF v5.5.2 soc/esp32s3 reg_base.h DR_REG_USB_SERIAL_JTAG_BASE 0x60038000,
+# usb_serial_jtag_reg.h + 0x24; its usb_serial_jtag_is_connected() goes by the
+# SOFs too). The number moving is a host: the cutoff never sleeps on it, the
+# cell under the line or not (precharged from 2.8 V it reads 2.8-2.95 V, the
+# spread of a battery). A wall charger sends no SOF, nor a host that suspended
+# the port (a laptop asleep): then the cell's rise (VBAT_BOOT_RISE) or the
+# wakes. Read through machine.mem32 on an ESP32-S3 only (elsewhere the address
+# may fault, which no except catches); not tried on the board yet.
+USB_FRAME_REG = 0x60038024               # USB_SERIAL_JTAG_FRAM_NUM_REG
+USB_FRAME_GAP = 3                        # ms between its two reads (3 SOFs)
+# A brownout is a power-on to machine.reset_cause() (MicroPython 1.29's
+# modmachine.c: ESP_RST_BROWNOUT and ESP_RST_POWERON both PWRON_RESET), and
+# the boot after one rose like a charger's (the cell rests back up off the
+# load that browned it out), started and browned out again. ESP-IDF's
+# brownout interrupt (CONFIG_ESP_BROWNOUT_USE_INTR, the port's) resets the
+# system by software (RESET_REASON_CORE_SW, 3; its hint, in
+# RTC_CNTL_STORE6_REG, cleared at start-up), the detector's own reset is
+# RESET_REASON_SYS_BROWN_OUT (15): either way the chip's reset cause,
+# RTC_CNTL_RESET_CAUSE_PROCPU (bits 5:0, RO), is not its power-on,
+# RESET_REASON_CHIP_POWER_ON (1: also the EN button's, and a sag down to the
+# chip's own reset). ESP-IDF v5.5.2 soc/esp32s3 rtc_cntl_reg.h
+# RTC_CNTL_RESET_STATE_REG, DR_REG_RTCCNTL_BASE 0x60008000 + 0x38;
+# reset_reasons.h. Read through machine.mem32 on an ESP32-S3 only (as
+# USB_FRAME_REG: _USB_SOF); not tried on the board yet.
+RESET_STATE_REG = 0x60008038             # RTC_CNTL_RESET_STATE_REG
+
+def _usb_sof_chip():
+    """Whether USB_FRAME_REG is there to read: MicroPython on an ESP32-S3.
+    os.uname().machine is "<board> with <MCU>" (extmod/modos.c), the MCU
+    "ESP32S3" in boards/GPS_LOGGER_S3, "ESP32-S3" in MicroPython 1.29's
+    ESP32_GENERIC_S3 and "ESP32-S3-FN8" and the like in others (the S3 in
+    the board's name alone took those; a board named so with another MCU
+    would have been read: the C3 and C6 have the controller elsewhere, the
+    ESP32 and the S2 none). Never raises."""
+    try:
+        return sys.platform == "esp32" and os.uname().machine.rsplit(
+            " with ", 1)[-1].replace("-", "").startswith("ESP32S3")
+    except Exception:
+        return False
+
+_USB_SOF = _usb_sof_chip()
+
+def _brownout():
+    """Whether a power-on boot (reset_cause PWRON_RESET) was a brownout:
+    the chip's own reset cause (RESET_STATE_REG) not its power-on. False
+    where it cannot be read (not an ESP32-S3, no machine.mem32: a host's
+    tests). Never raises."""
+    m = getattr(machine, "mem32", None)
+    if m is None or not _USB_SOF:
+        return False
+    try:
+        return m[RESET_STATE_REG] & 0x3F != 1
+    except Exception:
+        return False
+
+def _dark():
+    """Whether the GNSS's rail stays off until _vbat_boot lets the board
+    boot: a wake from deep sleep (_woke), or a power-on _brownout finds a
+    brownout."""
+    return _woke() or (_cause() == getattr(machine, "PWRON_RESET", 1)
+                       and _brownout())
+
 # The cutoff's sleep held Vext low (_vbat_sleep): released here, on at once
-# but on a wake from that sleep, where run() turns it on once _vbat_boot let
-# the board boot (a low wake slept again with the receiver, its LNA and the
-# TFT on for the whole boot, 144 times a day at the cell's lowest)
-_WOKE = _woke()                          # (the import's: run() asks again)
-if _WOKE:
+# but on a wake from that sleep or a brownout's boot (_dark), where run()
+# turns it on once _vbat_boot let the board boot (a low wake slept again
+# with the receiver, its LNA and the TFT on for the whole boot, 144 times a
+# day at the cell's lowest; a brownout's boot measured under that load, the
+# cell at its weakest, from the import to its sleep a second and more on)
+_DARK = _dark()                          # (the import's: run() asks again)
+if _DARK:
     Pin(HELTEC_VEXT, Pin.OUT, value=0, hold=False)
 else:
     _vext_on()
@@ -214,6 +282,7 @@ VBAT_CUTOFF = VBAT_OCV[-1]               # V on the battery under which the
                                          # minute until the charger, each boot
                                          # writing LittleFS at brownout
                                          # voltage; under 3.0 V the cell ages
+                                         # faster
 VBAT_CUT_RANGE = (2.9, 3.6)              # V a .env VBAT_CUTOFF may be
 VBAT_CUT_GAP = 5                         # s to the next measurement after a
                                          # low one (30 otherwise): under 3.1 V
@@ -228,8 +297,9 @@ VBAT_RESUME = 0.5                        # V over the cutoff a wake from its
                                          # is 180 mV, the charge a few % in
                                          # minutes). A power-on boot (the reset
                                          # button too) needs only the cutoff,
-                                         # not a brownout's (_brownout): that
-                                         # load took it down at once
+                                         # not a brownout's (_brownout) whose
+                                         # first reading is under VBAT_BO_BAND:
+                                         # that load took it down at once
 VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
                                          # cell on USB at rest read 4.06-4.07 V
                                          # after the charge (2026-11-28; 4.08 V
@@ -238,6 +308,21 @@ VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
                                          # here, not by a lower VBAT_CUT_RANGE,
                                          # whatever VBAT_RESUME is: 60 mV under
                                          # 4.06, 9 of the board's noise sigma
+VBAT_BO_BAND = 0.2                       # V over the cutoff under which a
+                                         # brownout's boot (_brownout) needs a
+                                         # wake's line (VBAT_RESUME): its first
+                                         # reading there, a second after the
+                                         # load that browned it out (2026-11-28:
+                                         # 42 boots in a minute at 2.83-3.0 V,
+                                         # read under the boot's load). At it
+                                         # or over, the power-on's (the
+                                         # cutoff): a glitch (the SH1.25 plug
+                                         # jolted, a slow power-up), not the
+                                         # cell, which slept with up to a
+                                         # third of its charge left until the
+                                         # charger, writing and showing
+                                         # nothing (3.45 V: 20 %). 3.2 V is 2
+                                         # % (VBAT_OCV)
 VBAT_WAKE = 600                          # s the cutoff's first sleep; each
 VBAT_WAKE_MAX = 3600                     # wake still low doubles it, up to
                                          # this (kept in RTC memory, _vb_rtc):
@@ -302,7 +387,8 @@ VBAT_SIGN = 3000                         # ms the TFT shows the empty battery
                                          # GNSS's rail, the TFT's, is off, and
                                          # nobody pressed anything): asleep it
                                          # looked dead, on the charger too
-VBAT_SIGN_BOOT = 1000                    # ms of it at a power-on boot's, at
+VBAT_SIGN_BOOT = 1000                    # ms of it at a boot's (a power-on
+                                         # or a reset's, not a wake's), at
                                          # TFT_LIGHT (its default: .env not
                                          # read for it yet), not full light:
                                          # a brownout reset is a power-on too
@@ -317,65 +403,21 @@ VBAT_SIGN_BOOT = 1000                    # ms of it at a power-on boot's, at
                                          # times as long there (estimated)
 Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
 
-# The USB-C socket is the chip's USB Serial/JTAG (boards/GPS_LOGGER_S3: no
-# TinyUSB). A USB host sends it a SOF every 1 ms on full speed, and it keeps
-# the 11-bit frame number of the last one in USB_SERIAL_JTAG_FRAM_NUM_REG
-# (ESP32-S3 TRM, USB Serial/JTAG Controller: SOF_FRAME_INDEX, bits 10:0, RO;
-# ESP-IDF v5.5.2 soc/esp32s3 reg_base.h DR_REG_USB_SERIAL_JTAG_BASE 0x60038000,
-# usb_serial_jtag_reg.h + 0x24; its usb_serial_jtag_is_connected() goes by the
-# SOFs too). The number moving is a host: the cutoff never sleeps on it, the
-# cell under the line or not (precharged from 2.8 V it reads 2.8-2.95 V, the
-# spread of a battery). A wall charger sends no SOF, nor a host that suspended
-# the port (a laptop asleep): then the cell's rise (VBAT_BOOT_RISE) or the
-# wakes. Read through machine.mem32 on an ESP32-S3 only (elsewhere the address
-# may fault, which no except catches); not tried on the board yet.
-USB_FRAME_REG = 0x60038024               # USB_SERIAL_JTAG_FRAM_NUM_REG
-USB_FRAME_GAP = 3                        # ms between its two reads (3 SOFs)
-# A brownout is a power-on to machine.reset_cause() (MicroPython 1.29's
-# modmachine.c: ESP_RST_BROWNOUT and ESP_RST_POWERON both PWRON_RESET), and
-# the boot after one rose like a charger's (the cell rests back up off the
-# load that browned it out), started and browned out again. ESP-IDF's
-# brownout interrupt (CONFIG_ESP_BROWNOUT_USE_INTR, the port's) resets the
-# system by software (RESET_REASON_CORE_SW, 3; its hint, in
-# RTC_CNTL_STORE6_REG, cleared at start-up), the detector's own reset is
-# RESET_REASON_SYS_BROWN_OUT (15): either way the chip's reset cause,
-# RTC_CNTL_RESET_CAUSE_PROCPU (bits 5:0, RO), is not its power-on,
-# RESET_REASON_CHIP_POWER_ON (1: also the EN button's, and a sag down to the
-# chip's own reset). ESP-IDF v5.5.2 soc/esp32s3 rtc_cntl_reg.h
-# RTC_CNTL_RESET_STATE_REG, DR_REG_RTCCNTL_BASE 0x60008000 + 0x38;
-# reset_reasons.h. Read through machine.mem32 on an ESP32-S3 only (as
-# USB_FRAME_REG: _USB_SOF); not tried on the board yet.
-RESET_STATE_REG = 0x60008038             # RTC_CNTL_RESET_STATE_REG
-
-def _usb_sof_chip():
-    """Whether USB_FRAME_REG is there to read: MicroPython on an ESP32-S3.
-    os.uname().machine is "<board> with <MCU>" (extmod/modos.c), the MCU
-    "ESP32S3" in boards/GPS_LOGGER_S3, "ESP32-S3" in MicroPython 1.29's
-    ESP32_GENERIC_S3 and "ESP32-S3-FN8" and the like in others (the S3 in
-    the board's name alone took those; a board named so with another MCU
-    would have been read: the C3 and C6 have the controller elsewhere, the
-    ESP32 and the S2 none). Never raises."""
-    try:
-        return sys.platform == "esp32" and os.uname().machine.rsplit(
-            " with ", 1)[-1].replace("-", "").startswith("ESP32S3")
-    except Exception:
-        return False
-
-_USB_SOF = _usb_sof_chip()
-
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes
 # in st. It writes diag lines and feeds the watchdog through what is bound here.
 import gps_receiver as _rcv
 from gps_receiver import st, _dlon
 # Its UART's TX idles high: on a wake, Vext off, that drove the unpowered
 # UC6580's RX (through its protection diode, the rail with it) for the whole
-# battery check. An input until run() turns Vext on and gives the pin back
-# to the UART (_gps_tx_back: UART.init sets its pins again, uart_set_pin)
-if _WOKE:
+# battery check (a brownout's boot too: _dark). An input until run() turns
+# Vext on and gives the pin back to the UART (_gps_tx_back: UART.init sets
+# its pins again, uart_set_pin)
+if _DARK:
     Pin(_rcv.GPS_TX, Pin.IN)
 
 def _gps_tx_back():
-    """The UART's TX pin back after a wake kept it an input. Never raises:
+    """The UART's TX pin back after a wake or a brownout's boot kept it an
+    input (_dark). Never raises:
     a failure is a diag line (the receiver then not set up)."""
     try:
         _rcv.uart.init(tx=_rcv.GPS_TX, rx=_rcv.GPS_RX)
@@ -893,8 +935,9 @@ def _diag_boot():
     before lasted (prev_up s, to within DIAG; from that run's last lines,
     read first). After the battery cutoff's sleep (its state in RTC memory,
     _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V at the
-    cut, the wakes still low since (they write nothing) and the last one's
-    V, "brownouts 1" after it when brownout boots slept (_vb_bo: they
+    cut (or at the brownout's boot that slept: over the cutoff it may be,
+    under VBAT_BO_BAND), the wakes still low since (they write nothing)
+    and the last one's V, "brownouts 1" after it when brownout boots slept (_vb_bo: they
     write nothing either). The charging start _vbat_boot kept goes into RTC memory in its place
     (_vb_chg_store: kept through a reset), one the run before kept off."""
     _diag_prev()
@@ -8360,9 +8403,10 @@ _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
 _vb_err = [0, 0]                         # ADC errors since boot (status.json),
                                          # failed reads in a row (the last one
                                          # failed: not 0)
-_vb_bug = [None]                         # a wake's failed read's bug line and
-                                         # kind, not said (_vbat_read): run()
-                                         # says it once the wake boots
+_vb_bug = [None]                         # a wake's or a brownout boot's failed
+                                         # read's bug line and kind, not said
+                                         # (_vbat_read): run() says it once
+                                         # the board boots
 _vb_left = [None]                        # _vbat_fit of the last sample
 _vb_low = [0]                            # measurements in a row on the battery
                                          # under VBAT_CUTOFF (the last one's V
@@ -8382,7 +8426,8 @@ def _vbat_read(say=True):
     """One measurement: (median V, 10th-90th percentile spread V) of
     VBAT_N reads, or (None, None) without an ADC (a host's tests) or after
     a failed read (counted, a diag line a kind, the ADC made again next
-    time; not say: the line kept in _vb_bug, a wake writes nothing)."""
+    time; not say: the line kept in _vb_bug, a wake or a brownout's boot
+    writes nothing)."""
     adc = getattr(machine, "ADC", None)
     if adc is None:
         return None, None
@@ -8749,8 +8794,9 @@ def _vbat_sleep(r, bo=0):
     """The cutoff's state r into RTC memory (_vb_rtc: the wake reads it;
     bo brownout boots slept at, _vb_bo, after it when not 0),
     the GNSS's rail off (Vext: the receiver, its LNA, the TFT), held so
-    through the sleep (the import keeps it off on the wake, run() turns it
-    on once _vbat_boot let the board boot), then deep sleep for r's s: the
+    through the sleep (the import keeps it off on the wake and on a
+    brownout's boot, _dark; run() turns it on once _vbat_boot let the
+    board boot), then deep sleep for r's s: the
     wake is a boot (cause DEEPSLEEP, _vbat_boot). Never returns on the
     board."""
     try:
@@ -8777,19 +8823,6 @@ def _usb_host():
         return m[USB_FRAME_REG] & 0x7FF != a
     except Exception:
         return None
-
-def _brownout():
-    """Whether a power-on boot (reset_cause PWRON_RESET) was a brownout:
-    the chip's own reset cause (RESET_STATE_REG) not its power-on. False
-    where it cannot be read (not an ESP32-S3, no machine.mem32: a host's
-    tests). Never raises."""
-    m = getattr(machine, "mem32", None)
-    if m is None or not _USB_SOF:
-        return False
-    try:
-        return m[RESET_STATE_REG] & 0x3F != 1
-    except Exception:
-        return False
 
 def _vb_over(v, c):
     """Whether v V is more than VBAT_BOOT_RISE over c mV (the charger: the
@@ -8883,12 +8916,16 @@ def _vbat_boot(woke, r):
     under the line, sleep again (_vbat_sleep). A boot's line is VBAT_CUTOFF
     (run() read .env for it); under it one diag line and the empty battery
     on the TFT (_vbat_sign: VBAT_SIGN_BOOT, dim). A brownout's (a power-on
-    _brownout finds one) is a wake's first: the cell rests back up off the
-    load that browned it out, a run over the cutoff browned out again
-    before the running cutoff's measurements, writing; under it nothing
-    written, no sign (the load and the write could brown it out again,
-    each boot a line), the brownouts counted in RTC memory (_vb_bo: the
-    full boot's line says them). A wake
+    _brownout finds one; the import kept the GNSS's rail off, _dark) whose
+    first measurement on the battery is under the cutoff + VBAT_BO_BAND
+    is a wake's first: the cell rests back up off the load that browned it
+    out, a run over the cutoff browned out again before the running
+    cutoff's measurements, writing; under it nothing written, no sign, its
+    failed read kept (_vb_bug; the load and the write could brown it out
+    again, each boot a line), the brownouts counted in RTC memory (_vb_bo:
+    the full boot's line says them). At the band or over it is a power-on's
+    (a glitch, not the cell: it slept with up to a third of its charge
+    left). A wake
     from the cutoff's sleep (cause DEEPSLEEP) takes the cutoff from RTC
     memory (_vb_rtc: .env not read, nothing written; without it .env's):
     its line is that + VBAT_RESUME, at most VBAT_RESUME_MAX (under a full
@@ -8905,7 +8942,8 @@ def _vbat_boot(woke, r):
     again VBAT_BOOT_GAP on, as the running cutoff lets one go (_vbat; it
     booted, the charging start dropped, a wake's state with the running
     cutoff's first sleep). A wake's failed read is not written (_vb_bug:
-    run() says it once it boots). Under it, it boots too on a power-on
+    run() says it once it boots), nor a brownout's. Under it, it boots too
+    on a power-on
     whose last measurement rose VBAT_BOOT_RISE over its first (the
     charger: _vb_chg keeps the first for the running cutoff), not a
     brownout's (_brownout: the cell rests back up off the load, and the
@@ -8927,7 +8965,7 @@ def _vbat_boot(woke, r):
         return None
     bo = pwr and _brownout()
     lim = top = cut
-    if woke or bo:
+    if woke:
         lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
         if r is not None and r[4]:
             lim = min(lim, max(r[4] + _mv(VBAT_WAKE_LIFT),
@@ -8939,7 +8977,7 @@ def _vbat_boot(woke, r):
             time.sleep_ms(VBAT_BOOT_GAP)
             feed()
         e = _vb_err[0]
-        x, w = _vbat_read(not woke)
+        x, w = _vbat_read(not (woke or bo))
         if x is None:
             f += 1
             if _vb_err[0] == e or f >= VBAT_AGAIN:   # (no ADC: a host's)
@@ -8953,6 +8991,8 @@ def _vbat_boot(woke, r):
                 return None
             continue
         s = 0
+        if bo and v0 is None and _mv(x) < cut + _mv(VBAT_BO_BAND):
+            lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
         if _mv(x) >= lim:
             if _mv(x) < top:
                 _vb_chg[0] = r[4]        # (the lift: the charger)
@@ -10775,8 +10815,8 @@ def run():
             note = _vbat_boot(woke, r)   # (why it started under the line)
         except Exception as e:           # (a bug in it never keeps the
             note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
-        _vext_on()                       # (a wake kept it off)
-        if woke:
+        _vext_on()                       # (a wake kept it off, a brownout's
+        if _dark():                      # boot too)
             _gps_tx_back()               # (and the UART's TX an input)
         if env is None:
             env = _boot_env(said)
