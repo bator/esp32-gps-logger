@@ -652,12 +652,18 @@ home.
   cutoff; that reading is in RTC memory meanwhile (`chg <mV>`), so a
   reset while it runs (an OTA install, a memory reboot, a crash, the
   watchdog; not a power-on) starts again while the cell is 30 mV over it.
-  A brownout is a power-on to `machine.reset_cause()`: its rise (the cell
-  resting back up off the load that browned it out) does not start it
-  (`battery empty V at boot, a brownout, sleeping`; the chip's own reset
-  cause, `RTC_CNTL_RESET_STATE_REG` read through `machine.mem32`, is not
-  its power-on; not tried on the board yet), or the boot browned out
-  again before the running cutoff's first measurement. One failed ADC read
-  at boot is measured again a second on, as the running cutoff lets one
-  go; two in a row boot (a reset's charging start kept). A bug in that
+  A reset's own rise does not start it (it goes by that reading alone).
+  A brownout is a power-on to `machine.reset_cause()` (the chip's own
+  reset cause, `RTC_CNTL_RESET_STATE_REG` read through `machine.mem32`,
+  is not its power-on; not tried on the board yet): off the load that
+  browned it out the cell rests back up, and the boot browned out again
+  before the running cutoff's first measurement, writing. Its line is a
+  first wake's (0.5 V over the cutoff), its rise no start, and under the
+  line it writes nothing and shows no sign (each could brown it out
+  again, a line each boot); the boot line after counts them
+  (`brownouts N`, the sixth number of the cutoff's line in RTC memory).
+  One failed ADC read at boot, or one over the 0.5 V spread, is measured
+  again a second on, as the running cutoff lets one go; two in a row
+  boot (a reset's charging start kept). A wake's failed read is said once
+  it boots (a wake writes nothing). A bug in that
   check is a `bug vbat boot` line, and the logger starts. See `VBAT_CUTOFF` in [setup](setup.md).
