@@ -659,14 +659,23 @@ home.
   is not its power-on; not tried on the board yet): off the load that
   browned it out the cell rests back up, and the boot browned out again
   before the running cutoff's first measurement, writing. When its first
-  measurement is under the cutoff + 0.2 V (`VBAT_BO_BAND`) its line is a
-  first wake's (0.5 V over the cutoff), its rise no start (nor a reset's
-  charging start kept), and under the line it writes nothing and shows
-  no sign (each could brown it out again, a line each boot); the boot
-  line after counts them (`brownouts N`, the sixth number of the
-  cutoff's line in RTC memory). At the band or over it boots as a
-  power-on: a glitch (the plug jolted), not the cell, which with a
-  wake's line slept at 3.45 V, 20 %, until the charger.
+  measurement is under 3.2 V, the cell's knee (`VBAT_BO_KNEE`; under the
+  cutoff when that is higher), its line is a first wake's (0.5 V over the
+  cutoff), its rise no start (nor a reset's charging start kept), and
+  under the line it writes nothing and shows no sign (each could brown it
+  out again, a line each boot); the boot line after counts them
+  (`brownouts N`, the sixth number of the cutoff's line in RTC memory).
+  At the knee or over it boots as a power-on: a glitch (the plug jolted),
+  not the cell, which with a wake's line slept at 3.45 V, 20 %, until the
+  charger (a cutoff + 0.2 V band took 3.55 V, 40 %, at a .env cutoff of
+  3.4 V). Its boot line says `brownout V` (the first reading), and RTC
+  memory keeps it (`bo <mV>`) until its run has held 60 s
+  (`BOOT_OK_MS`): a second brownout's boot before that takes the wake's
+  line whatever it reads (the load, not a glitch), so a cell resting over
+  the knee that browns out under the run's load boots twice, not 42
+  times a minute. The knee is an estimate: no brownout boot's reading
+  was logged before (the 2.83-3.00 V of 2026-11-28 are the running
+  board's last minutes, under its load).
   One failed ADC read at boot, or one over the 0.5 V spread, is measured
   again a second on, as the running cutoff lets one go; two failed reads
   in a row boot (a reset's charging start kept), two over the spread too

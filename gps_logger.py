@@ -298,7 +298,7 @@ VBAT_RESUME = 0.5                        # V over the cutoff a wake from its
                                          # minutes). A power-on boot (the reset
                                          # button too) needs only the cutoff,
                                          # not a brownout's (_brownout) whose
-                                         # first reading is under VBAT_BO_BAND:
+                                         # first reading is under VBAT_BO_KNEE:
                                          # that load took it down at once
 VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
                                          # cell on USB at rest read 4.06-4.07 V
@@ -308,21 +308,32 @@ VBAT_RESUME_MAX = 4.0                    # V the wake's line stops at: a full
                                          # here, not by a lower VBAT_CUT_RANGE,
                                          # whatever VBAT_RESUME is: 60 mV under
                                          # 4.06, 9 of the board's noise sigma
-VBAT_BO_BAND = 0.2                       # V over the cutoff under which a
+VBAT_BO_KNEE = 3.2                       # V (or the cutoff, when higher) a
                                          # brownout's boot (_brownout) needs a
-                                         # wake's line (VBAT_RESUME): its first
-                                         # reading there, a second after the
-                                         # load that browned it out (2026-11-28:
-                                         # 42 boots in a minute at 2.83-3.0 V,
-                                         # read under the boot's load). At it
-                                         # or over, the power-on's (the
-                                         # cutoff): a glitch (the SH1.25 plug
-                                         # jolted, a slow power-up), not the
-                                         # cell, which slept with up to a
-                                         # third of its charge left until the
-                                         # charger, writing and showing
-                                         # nothing (3.45 V: 20 %). 3.2 V is 2
-                                         # % (VBAT_OCV)
+                                         # wake's line (VBAT_RESUME) under, its
+                                         # first reading on the battery
+                                         # deciding: the cell at its knee,
+                                         # 2 % (VBAT_OCV), and the load browned
+                                         # it out. At it or over, the
+                                         # power-on's (the cutoff): a glitch
+                                         # (the SH1.25 plug jolted, a slow
+                                         # power-up), not the cell, which slept
+                                         # with its charge left until the
+                                         # charger, writing and showing nothing
+                                         # (3.45 V: 20 %; at 0.2 V over a .env
+                                         # cutoff of 3.4 V, 3.55 V: 40 %). A
+                                         # second brownout's boot before the
+                                         # first one's run held BOOT_OK_MS
+                                         # takes the wake's line at any reading
+                                         # (_vb_bo_go: the load, not a glitch).
+                                         # Estimated: no boot's reading was
+                                         # logged (2026-11-28: 3.00 -> 2.83 V
+                                         # the running board's last, under its
+                                         # load, then 42 boots in a minute,
+                                         # their lines without a voltage), nor
+                                         # how far the first one, a second on
+                                         # and the GNSS off, rests back up (the
+                                         # boot line says it now: brownout V)
 VBAT_WAKE = 600                          # s the cutoff's first sleep; each
 VBAT_WAKE_MAX = 3600                     # wake still low doubles it, up to
                                          # this (kept in RTC memory, _vb_rtc):
@@ -933,19 +944,26 @@ def _diag_boot():
     switching back on; 2 hard reset: machine.reset(), also a panic; 3 WDT;
     4 deep sleep; 5 soft reset; 0 other, e.g. USB-JTAG) and how long the run
     before lasted (prev_up s, to within DIAG; from that run's last lines,
-    read first). After the battery cutoff's sleep (its state in RTC memory,
-    _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V at the
-    cut (or at the brownout's boot that slept: over the cutoff it may be,
-    under VBAT_BO_BAND), the wakes still low since (they write nothing)
-    and the last one's V, "brownouts 1" after it when brownout boots slept (_vb_bo: they
-    write nothing either). The charging start _vbat_boot kept goes into RTC memory in its place
-    (_vb_chg_store: kept through a reset), one the run before kept off."""
+    read first). A brownout's boot that went on (_vb_bo_go: a power-on
+    to it) says "brownout 3.45", its first measurement on the battery (no
+    V without one). After the battery cutoff's sleep (its state in RTC
+    memory, _vb_rtc, taken off here) "cut 2.95 wakes 4 last 3.12": the V
+    at the cut (or the last measurement of the brownout's boot that slept:
+    over the cutoff it may be, under the wake's line; its first was under
+    VBAT_BO_KNEE, or it followed a brownout's boot that went on), the
+    wakes still low since (they write nothing) and the last one's V,
+    "brownouts 1" after it when brownout boots slept (_vb_bo: they write
+    nothing either). The charging start _vbat_boot kept goes into RTC
+    memory in its place (_vb_chg_store: kept through a reset; a brownout's
+    mark until BOOT_OK_MS), one the run before kept off."""
     _diag_prev()
     cause = _cause()
     r = _vb_rtc()
-    _diag_write("boot cause %s prev_up %s mhz %d mem %d%s" % (
+    bo = _vb_bo_go[0]
+    _diag_write("boot cause %s prev_up %s mhz %d mem %d%s%s" % (
         cause, "-" if prev_run["up"] is None else prev_run["up"],
         machine.freq() // 1000000, py_heap()[0],
+        "" if bo is None else " brownout" + (" %.2f" % (bo / 1000) if bo else ""),
         "" if r is None else " cut %.2f wakes %d%s%s" % (
             r[1] / 1000, r[2], " last %.2f" % (r[4] / 1000) if r[4] else "",
             " brownouts %d" % _vb_bo() if _vb_bo() else "")))
@@ -1044,7 +1062,8 @@ _running = False
 _boot_ok_done = False
 
 def _boot_ok():
-    """Clear the boot-fail counter after a stretch of healthy looping."""
+    """Clear the boot-fail counter after a stretch of healthy looping, and
+    a brownout boot's mark (_vb_bo_go: its run held)."""
     global _boot_ok_done
     if _boot_ok_done:
         return
@@ -1053,6 +1072,9 @@ def _boot_ok():
         _rtc_write(0)
     except Exception:
         pass
+    if _vb_bo_go[0] is not None:
+        _vb_bo_go[0] = None
+        _vb_chg_store()
     try:
         os.remove("/boot_fail")
     except OSError:
@@ -1174,7 +1196,7 @@ def _env_key_guess(k):
         out = [n for n in _ENV_GUARD if _env_key_fits(q, n.encode())]
     return out
 
-def load_env(path):
+def load_env(path, said=None):
     """KEY=VALUE lines -> dict. Surrounding quotes are stripped.
 
     Read as bytes: a .env saved as ANSI (Notepad) raised UnicodeError at
@@ -1182,7 +1204,9 @@ def load_env(path):
     (connect() takes bytes) and is skipped for the others; never raises.
     A read stopped part way (EIO) sets _env_partial: a key after it is
     missing, not unset (_web_env: a WEB_TOKEN there left every data route
-    open)."""
+    open). Its lines (_say) into said when given: run() says them after
+    _vbat_boot, which sleeps on an empty battery writing nothing."""
+    say = _say if said is None else said.append
     env = {}
     _env_partial[0] = False
     del _env_skipped[:]
@@ -1206,10 +1230,10 @@ def load_env(path):
                     # other is just skipped, a "Megjegyzés=" closed nothing)
                     g = _env_key_guess(k)
                     if not g:
-                        _say("env a key not plain ASCII, its line skipped")
+                        say("env a key not plain ASCII, its line skipped")
                     else:
                         _env_skipped.extend(g)
-                        _say("env %s: its key not plain ASCII, its line "
+                        say("env %s: its key not plain ASCII, its line "
                              "skipped" % " or ".join(g))
                     continue
                 k = k.decode()
@@ -1225,9 +1249,9 @@ def load_env(path):
                     elif (k not in _ENV_VERBATIM and b"#" in v
                           and all(b < 128 for b in c)):
                         v = c.decode()
-                        _say("env %s: its comment not UTF-8, dropped" % k)
+                        say("env %s: its comment not UTF-8, dropped" % k)
                     else:
-                        _say("env %s not UTF-8, skipped" % k)
+                        say("env %s not UTF-8, skipped" % k)
                         _env_skipped.append(k)
                         continue
                 env[k] = v
@@ -1235,14 +1259,14 @@ def load_env(path):
         if not _enoent(e):               # (no .env on the device: nothing
             _env_partial[0] = True
             try:                         # to say; an EIO in the middle
-                _say("env read stopped by OSError %s, the rest skipped"
+                say("env read stopped by OSError %s, the rest skipped"
                      % (e.args[0] if e.args else "?"))
             except Exception:            # left a part of it unsaid)
                 pass
     except Exception as e:               # (the type only: no value)
         _env_partial[0] = True
         try:
-            _say("env read stopped by %s, the rest skipped" % type(e).__name__)
+            say("env read stopped by %s, the rest skipped" % type(e).__name__)
         except Exception:
             pass
     return env
@@ -1339,10 +1363,8 @@ def _env_refused(key, why, used, said=None):
     key, why, and what is used instead, never the value itself. Into said
     instead when given, said later (run(): after _vbat_boot, which sleeps
     on an empty battery first)."""
-    if said is not None:
-        said.append((key, why, used))
-        return
-    _say("env %s %s, using %s" % (key, why, used))
+    (_say if said is None else said.append)(
+        "env %s %s, using %s" % (key, why, used))
 
 def _load_nets(env):
     """Up to three networks from .env. The same SSID twice: the first entry
@@ -8403,6 +8425,14 @@ _vb = [None, None, None, None, None, 0]  # (V, spread V, Stamp, ADC, battery or
 _vb_err = [0, 0]                         # ADC errors since boot (status.json),
                                          # failed reads in a row (the last one
                                          # failed: not 0)
+_vb_bo_go = [None]                       # mV of the first measurement of a
+                                         # brownout's boot (0: none) that went
+                                         # on (_vbat_boot), until its run held
+                                         # BOOT_OK_MS (_boot_ok): in RTC memory
+                                         # ("bo <mV>", _vb_chg_store, before
+                                         # the GNSS's rail is on), the next
+                                         # brownout's boot takes a wake's line
+                                         # (VBAT_BO_KNEE); the boot line says it
 _vb_bug = [None]                         # a wake's or a brownout boot's failed
                                          # read's bug line and kind, not said
                                          # (_vbat_read): run() says it once
@@ -8778,9 +8808,12 @@ def _vb_chg_store():
     two measurements on a steady charge rise no VBAT_BOOT_RISE: it slept on
     the charger, the first wake's line the full resume (half an hour at
     least, the installed build asleep before its first check). _vbat_boot
-    reads it (_vb_chg_load). Never raises."""
+    reads it (_vb_chg_load). Without it a brownout's boot that went on
+    ("bo <mV>", _vb_bo_go: none has one) until its run held BOOT_OK_MS.
+    Never raises."""
     try:
-        _rtc_write(t=b"" if _vb_chg[0] is None else b"chg %d" % _vb_chg[0])
+        _rtc_write(t=b"chg %d" % _vb_chg[0] if _vb_chg[0] is not None
+                   else b"" if _vb_bo_go[0] is None else b"bo %d" % _vb_bo_go[0])
     except Exception:
         pass
 
@@ -8844,9 +8877,10 @@ def _vbat_kept(v):
 def _vbat_sign(t, ms=None, pct=100):
     """The empty battery on the TFT (gps_tft.empty), at pct per cent light
     for ms (VBAT_SIGN), then dark: t the running display, or None to start
-    one (a power-on boot's, before it: Vext is on). Never raises: no TFT,
-    an old gps_tft, a dead bus sleep all the same, the failure printed and
-    a diag line a kind (the sign gone without a word otherwise)."""
+    one (a power-on or a reset's boot, before it: Vext is on). Never
+    raises: no TFT, an old gps_tft, a dead bus sleep all the same, the
+    failure printed and a diag line a kind (the sign gone without a word
+    otherwise)."""
     try:
         if t is None:
             import gps_tft as t
@@ -8917,15 +8951,17 @@ def _vbat_boot(woke, r):
     (run() read .env for it); under it one diag line and the empty battery
     on the TFT (_vbat_sign: VBAT_SIGN_BOOT, dim). A brownout's (a power-on
     _brownout finds one; the import kept the GNSS's rail off, _dark) whose
-    first measurement on the battery is under the cutoff + VBAT_BO_BAND
-    is a wake's first: the cell rests back up off the load that browned it
-    out, a run over the cutoff browned out again before the running
-    cutoff's measurements, writing; under it nothing written, no sign, its
-    failed read kept (_vb_bug; the load and the write could brown it out
-    again, each boot a line), the brownouts counted in RTC memory (_vb_bo:
-    the full boot's line says them). At the band or over it is a power-on's
-    (a glitch, not the cell: it slept with up to a third of its charge
-    left). A wake
+    first measurement on the battery is under VBAT_BO_KNEE (or the cutoff,
+    when higher), or that follows one that went on before its run held
+    BOOT_OK_MS (_vb_bo_go, in RTC memory), is a wake's first: the cell
+    rests back up off the load that browned it out, a run over the cutoff
+    browned out again before the running cutoff's measurements, writing;
+    under it nothing written, no sign, its failed read kept (_vb_bug; the
+    load and the write could brown it out again, each boot a line), the
+    brownouts counted in RTC memory (_vb_bo: the full boot's line says
+    them). At the knee or over it is a power-on's (a glitch, not the cell:
+    it slept with its charge left), its first measurement kept (_vb_bo_go:
+    run() marks it in RTC memory). A wake
     from the cutoff's sleep (cause DEEPSLEEP) takes the cutoff from RTC
     memory (_vb_rtc: .env not read, nothing written; without it .env's):
     its line is that + VBAT_RESUME, at most VBAT_RESUME_MAX (under a full
@@ -8959,11 +8995,13 @@ def _vbat_boot(woke, r):
     None)."""
     _vb_chg[0] = None
     pwr = not woke and _cause() == getattr(machine, "PWRON_RESET", 1)
+    bo = pwr and _brownout()
+    _vb_bo_go[0] = 0 if bo else None
     c = None if woke or pwr else _vb_chg_load()
     cut = _mv(VBAT_CUTOFF) if r is None else r[0]
     if not cut:
         return None
-    bo = pwr and _brownout()
+    again = bo and _rtc_tail(b"bo", 1) is not None
     lim = top = cut
     if woke:
         lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
@@ -8991,8 +9029,10 @@ def _vbat_boot(woke, r):
                 return None
             continue
         s = 0
-        if bo and v0 is None and _mv(x) < cut + _mv(VBAT_BO_BAND):
-            lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
+        if bo and v0 is None:
+            _vb_bo_go[0] = _mv(x)
+            if again or _mv(x) < max(cut, _mv(VBAT_BO_KNEE)):
+                lim = top = min(cut + _mv(VBAT_RESUME), _mv(VBAT_RESUME_MAX))
         if _mv(x) >= lim:
             if _mv(x) < top:
                 _vb_chg[0] = r[4]        # (the lift: the charger)
@@ -9024,8 +9064,9 @@ def _vbat_boot(woke, r):
 
 def _boot_env(said):
     """.env read at boot, the settings the battery check and the diag
-    need first (DIAG, VBAT_CUTOFF), their refusals into said."""
-    env = load_env(ENV_FILE)
+    need first (DIAG, VBAT_CUTOFF), its lines and their refusals into
+    said."""
+    env = load_env(ENV_FILE, said)
     _diag_env(env, said)                 # (first: the other readers' .env
     _vbat_env(env, said)                 # mistakes go to the diag, _env_refused)
     return env
@@ -10815,17 +10856,19 @@ def run():
             note = _vbat_boot(woke, r)   # (why it started under the line)
         except Exception as e:           # (a bug in it never keeps the
             note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
+        if _vb_bo_go[0] is not None:     # (a brownout's boot goes on: marked
+            _vb_chg_store()              # before the load, _vb_bo_go)
         _vext_on()                       # (a wake kept it off, a brownout's
         if _dark():                      # boot too)
             _gps_tx_back()               # (and the UART's TX an input)
         if env is None:
             env = _boot_env(said)
         for r in said:
-            _env_refused(*r)
+            _say(r)
         if note is not None:
             _diag_write(note)
-        if _vb_bug[0] is not None:       # (a wake's failed read: said now)
-            _bug_once(*_vb_bug[0])
+        if _vb_bug[0] is not None:       # (a wake's or a brownout boot's
+            _bug_once(*_vb_bug[0])       # failed read: said now)
             _vb_bug[0] = None
         _rcv.reset()
         log_reset()
