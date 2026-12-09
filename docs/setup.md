@@ -63,7 +63,7 @@ HOSTNAME=Dawarich-GPS-tracker
 | `API_KEY` | Dawarich API key, sent as `Authorization: Bearer <key>` |
 | `DEVICE_ID` | Overland tracker id, `[A-Za-z0-9._-]{1,32}` |
 | `HOSTNAME` | DHCP hostname, `[A-Za-z0-9-]{1,32}` (defaults to `DEVICE_ID`) |
-| `KEEPALIVE` | Seconds between power bank keep-alive pulses, 5–600; `0` turns it off (e.g. on a car charger). Default 5. |
+| `KEEPALIVE` | Seconds between power bank keep-alive pulses, 5–600; `0` turns it off (e.g. on a car charger). Default 5; on the battery (no bank to keep on) one a minute, or this if longer. |
 | `CPU_MHZ`, `CPU_MHZ_UP` | CPU clock in the main loop and during a POST: 20/40/80/160/240; `0` leaves the firmware default. Defaults 80 and 160. WiFi needs 80 or more: 20/40 are raised to 80 whenever the radio is used (a network set, or `KEEPALIVE` on). |
 | `HOME_HEARTBEAT` | Seconds between anchor points during a stay at home, 600–86400; `0` (the default) writes nothing at home. With 3600 a night at home is a Dawarich visit, and a board that stopped shows within the hour. Written only while connected to the home WiFi (a sleeping radio is woken for a round first) and never during a way out. |
 | `MIN_MOVE` | Metres from the last point before a new one, 0–50 (decimals allowed). Default 1: on foot about one point a second; 3 gave one every ~3 s. Read at boot. |

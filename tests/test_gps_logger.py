@@ -7394,6 +7394,35 @@ try:
               off == 0 and thirty == 30000 and kept == 30000
               and kept2 == 30000 and none == 0,
               "%s %s %s %s %s" % (off, thirty, kept, kept2, none))
+        # PB_KEEPALIVE_BAT: on the battery (its fit falls, _vb_left) one
+        # pulse a minute, no bank to keep on; back on a charger or a bank
+        # (no fit) every PB_KEEPALIVE again; KEEPALIVE=0 stays off, a longer
+        # KEEPALIVE is kept
+        saved_left = gl._vb_left[0]
+
+        def pulses(left, ka, secs):
+            gl._vb_left[0] = left
+            gl.PB_KEEPALIVE = ka
+            gl.wifi["pb_at"] = _clock[0]
+            n0 = scans[0]
+            for _ in range(secs // 5):
+                _clock[0] += 5000
+                gl.keepalive_tick(_clock[0])
+            return scans[0] - n0
+        try:
+            bat = pulses(3600, saved, 180)
+            usb = pulses(None, saved, 60)
+            bat_off = pulses(3600, 0, 180)
+            bat_long = pulses(3600, 120000, 240)
+            radio = gl.wifi["state"] == "sleep" and not wl().active()
+        finally:
+            gl._vb_left[0] = saved_left
+            gl.PB_KEEPALIVE = saved
+        check("PB_KEEPALIVE_BAT: on the battery a pulse a minute (3 in 3 min, "
+              "not 36), off it every 5 s again; 0 stays off, 120 s kept",
+              gl.PB_KEEPALIVE_BAT == 60000 and bat == 3 and usb == 12
+              and bat_off == 0 and bat_long == 2 and radio,
+              "bat=%d usb=%d off=%d long=%d" % (bat, usb, bat_off, bat_long))
     finally:
         WLAN.scan = real_scan
         WLAN.active = real_active
