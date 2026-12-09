@@ -79,6 +79,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `WIFI_SLEEP` / `WIFI_IDLE` | 1 h / 10 s | Radio-off time once all is uploaded; how often that is checked |
 | `WIFI_WAKE_WAIT` | 60 s | A new stay away waits this long for its WiFi round |
 | `PB_KEEPALIVE` | 5 s | Keep-alive pulse interval while the radio sleeps (`.env` `KEEPALIVE`) |
+| `PB_KEEPALIVE_BAT` | 60 s | The pulse interval on the battery (its fit falls: no bank to keep on); a longer `KEEPALIVE` is kept, `0` stays off |
 | `WIFI_OFF_WAIT` | 60 s | An upload backoff at least this long turns the radio off until it is due |
 | `ROAM_CHECK` / `ROAM_BACKOFF_MAX` | 5 min / 60 min | Home-roam scans on another network, and their backoff cap |
 | `ROAM_MIN_RSSI` | −75 dBm | Minimum home RSSI for a switch (also boot preference, and home range in a scan away from the home link) |

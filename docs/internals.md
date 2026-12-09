@@ -257,7 +257,8 @@ tell a stay from a drive, so the stay filter works on positions.
   walk into another wing), the 16 most recently seen kept. Our own networks
   and locally administered BSSIDs (phone hotspots, a train's WiFi) are left
   out, since they travel along. When none of them shows up in 6 scans in a
-  row over at least 60 s, the stay ends (`stay left, wifi`): no more anchor
+  row over at least 60 s (on the battery, a scan a minute: ~6 minutes), the
+  stay ends (`stay left, wifi`): no more anchor
   points at the old place. A way out is written only if the last fix was
   more than 50 m from the anchor; otherwise the recent fixes are the stay's
   drift. Before, a train ride home without a fix kept
@@ -402,6 +403,14 @@ radio is turned on for one scan (~2 s at ~100 mA, about +40 mA on average) and o
 again. It blocks the main loop for the scan (GPS seconds are queued, not lost). The
 only pulse measured to keep the 20 Ah bank on longer; the same scan watches a stay's
 access points and the home network.
+
+On the battery there is no bank to keep on: while the battery's fit falls (the
+time left is known, see the status page's `battery`) a pulse goes out once a
+minute (`PB_KEEPALIVE_BAT`, ~+3 mA; a longer `KEEPALIVE` is kept,
+`KEEPALIVE=0` stays off). It still watches the stay and home, at most a minute
+late: a stay left without a fix ends after its 6 scans, ~6 minutes instead of
+1. A charger's or a bank's lift, no battery, a cell at 99 % or more and the
+first 10 minutes after unplugging (no fit yet) keep the 5 s pulse.
 
 With the status page on (`WEB`), a keep-alive scan that sees a home network
 (a hidden home: one of its learned BSSIDs) at ≥ −85 dBm (`SEEN_MIN_RSSI`:

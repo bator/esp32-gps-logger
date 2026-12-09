@@ -556,6 +556,10 @@ PB_KEEPALIVE = 5000                      # ms between power bank keep-alive
                                          # 3 h, not for good: it averages
                                          # A pulse is the radio on, one scan, off
                                          # (~2 s at ~100 mA: +40 mA average at 5 s)
+PB_KEEPALIVE_BAT = 60000                 # ms between pulses on the battery (its
+                                         # fit falls: _vb_left): no bank to keep
+                                         # on, the scan only watches a stay's
+                                         # access points and home (~+3 mA)
 SEEN_WAIT = 60000                        # ms: a keep-alive scan that sees home
                                          # wakes the radio at most this often
                                          # (doubling while rounds fail)
@@ -2557,9 +2561,9 @@ def keepalive_tick(now):
     than many power banks count as a load, and they switch off (the
     board's 20 Ah bank after 1 h; with a scan every 15 s after 3 h, so it
     averages the load over a long time). Every PB_KEEPALIVE ms one scan goes
-    out (_pb_pulse_radio). Not while the radio is on anyway (connected,
-    connecting, lost). GPS seconds published during a pulse are queued, not
-    lost."""
+    out (_pb_pulse_radio), on the battery every PB_KEEPALIVE_BAT (_pb_gap).
+    Not while the radio is on anyway (connected, connecting, lost). GPS
+    seconds published during a pulse are queued, not lost."""
     w = wifi["wlan"]
     # radio idle: asleep, nothing found, or no WiFi at all (no .env, an
     # error): a logging-only board needs the pulses most
@@ -2567,7 +2571,7 @@ def keepalive_tick(now):
                                                  "error", "off"):
         wifi["pb_at"] = now
         return
-    if _age(now, wifi["pb_at"]) < PB_KEEPALIVE:
+    if _age(now, wifi["pb_at"]) < _pb_gap():
         return
     wifi["pb_at"] = now
     feed()
@@ -2579,6 +2583,15 @@ def keepalive_tick(now):
     _pb_pulse_radio(w)
     wifi["pb_scans"] += 1
     feed()
+
+def _pb_gap():
+    """ms between keep-alive pulses: PB_KEEPALIVE, or PB_KEEPALIVE_BAT (a
+    longer KEEPALIVE kept) while the battery's fit falls (_vb_left: the
+    board on its cell, no bank to keep on). A charger's or a bank's lift,
+    no battery, a cell over 99 %, the first VBAT_SPAN: PB_KEEPALIVE."""
+    if _vb_left[0] is None:
+        return PB_KEEPALIVE
+    return max(PB_KEEPALIVE, PB_KEEPALIVE_BAT)
 
 _pb_w = None
 
