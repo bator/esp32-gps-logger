@@ -14,6 +14,7 @@ OTA_SHADOW = ("/gps_logger.mpy", "/gps_logger.py",
               "/gps_clock.mpy", "/gps_clock.py",
               "/gps_receiver.mpy", "/gps_receiver.py",
               "/gps_route.mpy", "/gps_route.py",
+              "/gps_battery.mpy", "/gps_battery.py",
               "/gps_tft.mpy", "/gps_tft.py",
               "/gps_tft_font.mpy", "/gps_tft_font.py")
 SKIP_PIN = 7                             # (main.py's: GPIO7 low at reset

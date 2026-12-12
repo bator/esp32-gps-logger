@@ -694,24 +694,28 @@ def _install_mocks():
 diag_dir = tempfile.mkdtemp(prefix="diaglog-")
 
 
+_SPLIT = ("gps_route", "gps_battery")    # the logger's parts that bind it (L)
+
+
 def _logger_copy(name):
     """Another copy of gps_logger.py as module name, with its own
-    gps_route, bound to it as gl's is to gl (one shared route module would
+    gps_route and gps_battery, bound to it as gl's is to gl (one shared route module would
     follow whichever copy bound it last). The copy is in sys.modules only
     while it runs its import: gps_logger binds its route with
     sys.modules[__name__]. Its receiver: the caller's (_heltec_logger)."""
     spec = importlib.util.spec_from_file_location(
         name, os.path.join(ROOT, "gps_logger.py"))
     m = importlib.util.module_from_spec(spec)
-    saved = sys.modules.pop("gps_route", None)
+    saved = {k: sys.modules.pop(k, None) for k in _SPLIT}
     sys.modules[name] = m
     try:
         spec.loader.exec_module(m)
     finally:
         del sys.modules[name]
-        sys.modules.pop("gps_route", None)
-        if saved is not None:
-            sys.modules["gps_route"] = saved
+        for k, v in saved.items():
+            sys.modules.pop(k, None)
+            if v is not None:
+                sys.modules[k] = v
     return m
 
 
@@ -720,8 +724,9 @@ def _reload_logger():
         importlib.reload(sys.modules["gps_clock"])
     if "gps_receiver" in sys.modules:    # (a fresh st and UART, like the logger)
         importlib.reload(sys.modules["gps_receiver"])
-    if "gps_route" in sys.modules:       # (a fresh _Rt, as when it was the
-        importlib.reload(sys.modules["gps_route"])   # logger's own)
+    for k in _SPLIT:                     # (a fresh _Rt and battery state,
+        if k in sys.modules:             # as when they were the logger's own)
+            importlib.reload(sys.modules[k])
     if "gps_logger" in sys.modules:
         m = importlib.reload(sys.modules["gps_logger"])
     else:

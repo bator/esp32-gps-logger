@@ -3615,10 +3615,10 @@ try:
         # pulse a minute, no bank to keep on; back on a charger or a bank
         # (no fit) every PB_KEEPALIVE again; KEEPALIVE=0 stays off, a longer
         # KEEPALIVE is kept
-        saved_left = gl._vb_left[0]
+        saved_left = gl._bat._vb_left[0]
 
         def pulses(left, ka, secs):
-            gl._vb_left[0] = left
+            gl._bat._vb_left[0] = left
             gl.PB_KEEPALIVE = ka
             gl.wifi["pb_at"] = _clock[0]
             n0 = scans[0]
@@ -3633,7 +3633,7 @@ try:
             bat_long = pulses(3600, 120000, 240)
             radio = gl.wifi["state"] == "sleep" and not wl().active()
         finally:
-            gl._vb_left[0] = saved_left
+            gl._bat._vb_left[0] = saved_left
             gl.PB_KEEPALIVE = saved
         check("PB_KEEPALIVE_BAT: on the battery a pulse a minute (3 in 3 min, "
               "not 36), off it every 5 s again; 0 stays off, 120 s kept",

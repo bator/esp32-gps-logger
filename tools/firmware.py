@@ -38,6 +38,7 @@ MARKER = (
     ("CLOCK", ("gps_clock.py",), "gps_clock.py"),
     ("RX", ("gps_receiver.py",), "gps_receiver.py"),
     ("ROUTE", ("gps_route.py",), "gps_route.py"),
+    ("BAT", ("gps_battery.py",), "gps_battery.py"),
 )
 
 

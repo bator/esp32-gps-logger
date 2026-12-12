@@ -66,13 +66,13 @@ every pull request:
   suite removes every temporary directory it made when it ends
   (`KEEP_TMP=1` keeps them to look at after a failure).
 - `mpy-cross` 1.29 for `xtensawin` on every frozen module (`gps_logger.py`,
-  `gps_clock.py`, `gps_receiver.py`, `gps_route.py`, `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`) and `main.py`. The firmware
+  `gps_clock.py`, `gps_receiver.py`, `gps_route.py`, `gps_battery.py`, `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`) and `main.py`. The firmware
   itself (ESP-IDF, `boards/GPS_LOGGER_S3`) is not built in CI: a board or
   freeze-manifest breakage shows at the next local `tools/build_firmware.sh`.
 - Every action pinned by commit SHA, `pyflakes`, `mpy-cross` and Pillow by
   exact version; the MicroPython cache key includes the workflow's hash (a
   changed build recipe builds anew).
-- `pyflakes` on every Python file: `gps_logger.py`, `gps_clock.py`, `gps_receiver.py`, `gps_route.py`,
+- `pyflakes` on every Python file: `gps_logger.py`, `gps_clock.py`, `gps_receiver.py`, `gps_route.py`, `gps_battery.py`,
   `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`, `main.py`, `tools/` and `tests/`;
   the suite itself through `tests/suite_lint.py` (see below).
 - `shellcheck deploy.sh tools/build_firmware.sh`.
@@ -81,10 +81,10 @@ The same locally:
 
 ```bash
 .venv/bin/pip install "pyflakes==4.1.0" "mpy-cross==1.29.0.post2" "pillow==11.0.0"
-.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_route.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
+.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_route.py gps_battery.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
 .venv/bin/python tests/suite_lint.py
 shellcheck deploy.sh tools/build_firmware.sh
-for m in gps_logger gps_clock gps_receiver gps_route gps_boot gps_tft gps_tft_font main; do .venv/bin/python -m mpy_cross -O3 -march=xtensawin -o /tmp/$m.mpy $m.py; done
+for m in gps_logger gps_clock gps_receiver gps_route gps_battery gps_boot gps_tft gps_tft_font main; do .venv/bin/python -m mpy_cross -O3 -march=xtensawin -o /tmp/$m.mpy $m.py; done
 MICROPYTHON=/path/to/micropython MICROPYTHON_F32=/path/to/micropython-f32 \
     python3 tests/test_gps_logger.py
 ```
@@ -130,6 +130,16 @@ itself (`_Rt`, `_rt_feed`, `_rt_trip`, `_rt_start`, `_rt_tick`,
 route module (`_logger_copy` in the harness, `_reload_logger` reloads
 it), as it gets its own receiver: one shared module would follow
 whichever copy bound it last.
+
+`gps_battery.py` (the battery) is the second, the same way with one
+difference: the logger calls it as `_bat.<name>` (`import gps_battery as
+_bat`, no names re-exported), so a test patches `gl._bat.<name>` and both
+the logger and the module see it; its state (`_vb`, `_vb_low`, ...) is read
+as `gl._bat._vb`. The settings stay in the logger (`VBAT_*`, read as
+`L.VBAT_*`: a test's `gl.VBAT_CUTOFF = ...` still reaches it; `.env`'s
+`VBAT_CUTOFF` sets `L.VBAT_CUTOFF`). It binds with `_bat.bind(...)`, not
+`.L =`, because it works one table out of the settings once (`_VB_MV`).
+Code that runs at import cannot read `L`: it is not bound yet.
 
 A new frozen module goes into every list that names them:
 `tools/build_firmware.sh` (`SRC_FILES`, the copy, the manifest),
