@@ -143,7 +143,8 @@ try:
           and _sl["rec"].split()[1:3] == ["47.500000", "19.050000"]
           and _sl["rec"].split()[3:] == ["-1", "idle"]
           and 220000000 + 3600 <= int(_sl["rec"].split()[0]) <= 220000000 + 3700
-          and any(l_.startswith("sleep idle after 1 h") for l_ in _sl_lines),
+          and any(l_.startswith("sleep idle after 1 h")
+                  and not l_.endswith("lora sleep failed") for l_ in _sl_lines),
           repr((_sl, _sl_lines, _deepsleeps[n_:], gl.esp32.ext0, RTC.mem)))
 
     # SLEEP-OFF / SLEEP-BUSY / SLEEP-USB: no idle sleep with SLEEP_AFTER 0,
@@ -289,6 +290,7 @@ try:
     _sl["g_wait"] = sorted(os.listdir(_sl_dir))
     _sl_end = _sl_s0 + 3 * 3600 + 125    # (the wake)
     gl.log["clock"] = (_sl_end + gl._stamp(), gl._stamp())
+    _sl_left0 = gl.up["left"] or 0
     _sl_ticks(1000, step=1000)
     _sl["g_files"] = sorted(os.listdir(_sl_dir))
     _sl_n = (3 * 3600 + 125 - 1) // gl.SLEEP_GHOST
@@ -298,10 +300,11 @@ try:
         _sl["g_text"] = f_.read().splitlines()
     _sl["g_batch"] = gl.read_batch(_sl_p)[:2]
     _sl["g_pending"] = _sl_p in gl.pending()
+    _sl["g_left"] = gl.up["left"] - _sl_left0
     check("SLEEP-GAP: the reset button's wake waits for a fix's clock, then "
           "one anchor point every SLEEP_GHOST s of the gap (not at its start, "
           "none at the wake) in a .trk of its own the upload reads, named "
-          "after the first; SLEEP_FILE gone, diag lines",
+          "after the first, counted as waiting; SLEEP_FILE gone, diag lines",
           _sl["g_woke"] == ["sleep woke: reset"] and _sl["g_wait"] == []
           and _sl["g_files"] == [_sl_first + ".trk"]
           and _sl["g_text"][0] == "#TRK1" and _sl["g_text"][-1] == "#END"
@@ -309,6 +312,7 @@ try:
                                       % gl._stamp_s(_sl_s0 + gl.SLEEP_GHOST * (k_ + 1))[1]
                                       for k_ in range(_sl_n)]
           and _sl_n == 18 and _sl["g_batch"] == (18, 18) and _sl["g_pending"]
+          and _sl["g_left"] == 18
           and _sl_read() is None and gl._bat._sl_rec[0] is None
           and any(l_.startswith("sleep gap ") and l_.endswith("18 points (gps)")
                   for l_ in _sl_lines), repr((_sl, _sl_lines)))

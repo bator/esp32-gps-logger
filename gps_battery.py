@@ -921,6 +921,7 @@ def _sl_ghosts(r, end, src):
                     L.feed()
             f.write(L.FOOTER)
         L.os.rename(tmp, p + ".trk")
+        L.up["left"] += n                # (up_reset counted the files before)
     L._diag_write("sleep gap %s %s: %d points (%s)" % (
         "-" if s0 < 0 else L._stamp_s(s0)[0],
         "-" if end is None or s0 < 0 else L._hms(max(0, end - s0)), n, src)
@@ -1137,10 +1138,12 @@ def _sl_go(why):
         rec = _sl_save(why)
     except Exception as e:
         rec = "failed %r" % (e,)
-    L._diag_write("sleep %s%s%s, gap %s" % (
+    lora = _sl_lora()
+    L._diag_write("sleep %s%s%s, gap %s%s" % (
         why, "" if st is None or why != "idle"
         else " after %s still" % L._hms(L._age_s(st)), end,
-        "kept" if rec is None else rec.strip()))
+        "kept" if rec is None else rec.strip(),
+        "" if lora else ", lora sleep failed"))
     try:
         L._wf.wifi_stop()
     except Exception:
@@ -1154,7 +1157,6 @@ def _sl_go(why):
         _rtc_write(t=b"idle")
     except Exception:
         pass
-    _sl_lora()
     for pin in (L.HELTEC_VBAT_CTL, L.HELTEC_VEXT):
         try:
             L.Pin(pin, L.Pin.OUT, value=0, hold=True)
