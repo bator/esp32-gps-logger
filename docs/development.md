@@ -105,8 +105,10 @@ the checks are in `tests/suite/NN_*.py`, which it runs in order in its own
 namespace, as the one script they were cut from (each part sees what the
 parts before it defined and set, so they run only through the runner, and
 only in that order). `tests/suite/README.md` says what each part holds.
-`tests/suite_lint.py` runs pyflakes on the harness and the parts as one
-source, with each message at its own part and line; pyflakes on a part
+`tests/suite_lint.py` runs pyflakes on the harness, the parts and the
+runner's own loop and exit after them as one source (every line of
+`tests/test_gps_logger.py` and `tests/suite/`, none twice), with each
+message at its own file and line; pyflakes on a part
 alone would call every name of the harness undefined.
 `tests/track_fuzz.py` and `tests/ota_cutsim.py` run the harness alone (up
 to `# The checks themselves`).
