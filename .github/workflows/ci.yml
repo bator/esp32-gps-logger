@@ -29,8 +29,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "pyflakes==4.1.0"
-      # every Python file of the repo (the board's modules, tools and tests)
-      - run: python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools tests
+      # every Python file of the repo (the board's modules, tools and tests);
+      # the suite (tests/test_gps_logger.py and tests/suite/) as one source,
+      # as it runs: a part alone uses what the harness and the parts before
+      # it define
+      - run: python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
+      - run: python tests/suite_lint.py
 
   shellcheck:
     name: shellcheck
