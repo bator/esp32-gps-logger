@@ -2032,9 +2032,9 @@ try:
         if hl._Rt.pts is None:
             hl._rt_start()
         today = 2400 * 86400 + 12 * 3600          # noon UTC
-        tday = hl._rt_day(today)
+        tday = hl._rtm._rt_day(today)
         mid = today
-        while hl._rt_day(mid + 3600) == tday:
+        while hl._rtm._rt_day(mid + 3600) == tday:
             mid += 3600                  # the UTC hour local midnight is in
         mid += 3600
         for clk_s, rday, src in ((today, tday + 1, "gps"),
@@ -2042,16 +2042,16 @@ try:
                                  # route already on the new day
                                  (mid - 1, tday + 1, "gps"),
                                  (today, tday + 3, "ntp")):
-            hl._rt_reset(rday)
+            hl._rtm._rt_reset(rday)
             hl._Rt.waiting = False
             hl._Rt.drawn = None
             if src == "gps":
                 hl.log["clock"], hl._ntp[0] = (clk_s, hl._stamp()), None
             else:
                 hl.log["clock"], hl._ntp[0] = None, (clk_s, hl._stamp())
-            _clock[0] += hl.ROUTE_DRAW
+            _clock[0] += hl._rtm.ROUTE_DRAW
             hl._rt_tick(_clock[0])
-            r3_13.append(hl._Rt.day == hl._rt_day(clk_s))
+            r3_13.append(hl._Rt.day == hl._rtm._rt_day(clk_s))
     finally:
         for k, v in _r3_rt.items():
             setattr(hl._Rt, k, v)
@@ -2065,35 +2065,35 @@ try:
     # clock back on today brings today's route back from the file the reset
     # did not write over (it was empty until the next save)
     _rr_rt = dict((k, v) for k, v in vars(hl._Rt).items() if not k.startswith("__"))
-    _rr_saved = (hl.log["clock"], hl._ntp[0], hl.ROUTE_FILE, hl.free)
+    _rr_saved = (hl.log["clock"], hl._ntp[0], hl._rtm.ROUTE_FILE, hl.free)
     _rr_dir = tempfile.mkdtemp()
     rr = []
     try:
-        hl.ROUTE_FILE = os.path.join(_rr_dir, "route.bin")
+        hl._rtm.ROUTE_FILE = os.path.join(_rr_dir, "route.bin")
         hl.free = lambda: 10 ** 7
         if hl._Rt.pts is None:
             hl._rt_start()
         today = 2400 * 86400 + 12 * 3600
-        tday = hl._rt_day(today)
-        hl._rt_reset(tday)
+        tday = hl._rtm._rt_day(today)
+        hl._rtm._rt_reset(tday)
         for i_, (la_, lo_) in enumerate(((47500000, 19000000), (47501000, 19001000),
                                          (47502000, 19002000))):
             hl._Rt.pts[2 * i_] = (la_ << 1) | (1 if i_ == 0 else 0)
             hl._Rt.pts[2 * i_ + 1] = lo_
         hl._Rt.n, hl._Rt.cm = 3, 123400
-        hl._rt_save(_clock[0])
+        hl._rtm._rt_save(_clock[0])
         hl._Rt.waiting = False
         hl._ntp[0] = None
         for clk_ in (today + 86400, today):
             hl.log["clock"] = (clk_, hl._stamp())
             hl._Rt.drawn = None
-            _clock[0] += hl.ROUTE_DRAW
+            _clock[0] += hl._rtm.ROUTE_DRAW
             hl._rt_tick(_clock[0])
             rr.append((hl._Rt.day - tday, hl._Rt.n, hl._Rt.cm))
     finally:
         for k, v in _rr_rt.items():
             setattr(hl._Rt, k, v)
-        hl.log["clock"], hl._ntp[0], hl.ROUTE_FILE, hl.free = _rr_saved
+        hl.log["clock"], hl._ntp[0], hl._rtm.ROUTE_FILE, hl.free = _rr_saved
         shutil.rmtree(_rr_dir, ignore_errors=True)
     check("RV-RELOAD: a false date a day ahead empties the route; back on today it comes "
           "back from the saved file (3 points, 1,2 km)",

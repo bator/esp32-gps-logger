@@ -1282,13 +1282,13 @@ with open(os.path.join(ROOT, "gps_tft.py"), "rb") as f:
 with open(os.path.join(ROOT, "gps_tft_font.py"), "rb") as f:
     _fw_tft += f.read()
 check("FW-RECIPE: tools/firmware.py signs what the board's _ota_signed checks; its "
-      "marker holds TFT/BOOT/CLOCK/RX; stale() names the first differing source, skips "
+      "marker holds TFT/BOOT/CLOCK/RX/ROUTE; stale() names the first differing source, skips "
       "fields an older marker lacks, a marker without SHA is stale",
       all(a == b for a, b in _fw_sig)
       and _fw.marker_lines(ROOT)[0] == 'TFT = "%s"' % hashlib.sha256(_fw_tft).hexdigest()
-      and [x.split(" = ")[0] for x in _fw.marker_lines(ROOT)] == ["TFT", "BOOT", "CLOCK", "RX"]
+      and [x.split(" = ")[0] for x in _fw.marker_lines(ROOT)] == ["TFT", "BOOT", "CLOCK", "RX", "ROUTE"]
       and _fw_st == [None, "gps_logger.py", "gps_tft.py / gps_tft_font.py", "gps_boot.py",
-                     "gps_clock.py", "gps_receiver.py"]
+                     "gps_clock.py", "gps_receiver.py", "gps_route.py"]
       and _fw_old == (None, "gps_logger.py"),
       repr((_fw_sig, _fw_st, _fw_old)))
 
@@ -2294,14 +2294,11 @@ def _heltec_logger():
     rspec = importlib.util.spec_from_file_location(
         "gps_receiver", os.path.join(ROOT, "gps_receiver.py"))
     r = importlib.util.module_from_spec(rspec)
-    spec = importlib.util.spec_from_file_location(
-        "gps_logger_heltec", os.path.join(ROOT, "gps_logger.py"))
-    m = importlib.util.module_from_spec(spec)
     saved_r = sys.modules.get("gps_receiver")
     sys.modules["gps_receiver"] = r
     try:
         rspec.loader.exec_module(r)
-        spec.loader.exec_module(m)
+        m = _logger_copy("gps_logger_heltec")   # (its own gps_route too)
     finally:
         sys.modules["gps_receiver"] = saved_r
     m.DIAG_FILE = os.path.join(diag_dir, "diag-h.log")

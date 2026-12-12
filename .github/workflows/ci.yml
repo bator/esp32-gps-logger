@@ -33,7 +33,7 @@ jobs:
       # the suite (tests/test_gps_logger.py and tests/suite/) as one source,
       # as it runs: a part alone uses what the harness and the parts before
       # it define
-      - run: python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
+      - run: python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_route.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
       - run: python tests/suite_lint.py
 
   shellcheck:
@@ -65,7 +65,7 @@ jobs:
       # and main.py: a construct xtensawin bytecode cannot take fails here,
       # not at the next local build
       - run: |
-          for m in gps_logger gps_clock gps_receiver gps_boot gps_tft gps_tft_font main; do
+          for m in gps_logger gps_clock gps_receiver gps_route gps_boot gps_tft gps_tft_font main; do
             python -m mpy_cross -O3 -march=xtensawin -o "$RUNNER_TEMP/$m.mpy" "$m.py"
           done
       - run: ls -l "$RUNNER_TEMP"/*.mpy

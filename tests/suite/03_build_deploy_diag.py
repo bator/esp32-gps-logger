@@ -321,8 +321,8 @@ def deploy_run(env_extra):
     """deploy.sh in a fresh copy of the repo files against a fake board
     that holds an older install: (rc, stdout, stderr, board dir, calls)."""
     work = tempfile.mkdtemp(dir=dp_td)
-    for n in ("deploy.sh", "gps_logger.py", "gps_clock.py", "gps_receiver.py", "main.py",
-              "web.html", "gps_boot.py", "gps_tft.py", "gps_tft_font.py"):
+    for n in ("deploy.sh", "gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_route.py",
+              "main.py", "web.html", "gps_boot.py", "gps_tft.py", "gps_tft_font.py"):
         shutil.copy(os.path.join(ROOT, n), work)
     os.makedirs(os.path.join(work, "tools"))
     if web_min:
@@ -365,6 +365,8 @@ def deploy_run(env_extra):
             clock_sha = hashlib.sha256(f.read()).hexdigest()
         with open(os.path.join(work, "gps_receiver.py"), "rb") as f:
             rx_sha = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(work, "gps_route.py"), "rb") as f:
+            route_sha = hashlib.sha256(f.read()).hexdigest()
         tft_sha = hashlib.sha256()
         for n in ("gps_tft.py", "gps_tft_font.py"):
             with open(os.path.join(work, n), "rb") as f:
@@ -374,7 +376,8 @@ def deploy_run(env_extra):
                 fz, "abc1234"))                 # "old": no SHA (first builds)
             if fz != "old":
                 f.write('SHA = "%s"\n' % (sha if fz != "stale" else "0" * 64))
-            if fz in ("full", "tft-stale", "boot-stale", "clock-stale", "rx-stale", "quote",
+            if fz in ("full", "tft-stale", "boot-stale", "clock-stale", "rx-stale",
+                      "route-stale", "quote",
                       "dirty"):                 # a marker with the
                 f.write('TFT = "%s"\n' % (tft_sha.hexdigest()  # display's and
                                           if fz != "tft-stale" else "0" * 64))
@@ -384,6 +387,8 @@ def deploy_run(env_extra):
                                             if fz != "clock-stale" else "0" * 64))
                 f.write('RX = "%s"\n' % (rx_sha               # and gps_receiver.py's
                                          if fz != "rx-stale" else "0" * 64))
+                f.write('ROUTE = "%s"\n' % (route_sha         # and gps_route.py's
+                                            if fz != "route-stale" else "0" * 64))
     if env_extra.get("FAKE_BAD_PAGE"):           # tools/web_min.py fails on it
         with open(os.path.join(work, "web.html"), "w") as f:
             f.write('<script>\nvar a = "cut;\n</script>\n')
@@ -462,7 +467,7 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           and dev_file(dev, ".rtc") == b"0"
           and dev_file(dev, "gps_clock.py") is None
           and dev_file(dev, "gps_receiver.py") is None
-          and len(cps) == 7 and all(c[2].endswith(".dpl") for c in cps)
+          and len(cps) == 8 and all(c[2].endswith(".dpl") for c in cps)
           and "Board: Heltec Wireless Tracker" in out and "(xtensawin)" in out
           and "Deployed to %s/ttyACM0" % os.path.dirname(dev) in out,
           "rc=%d %r %r %r" % (rc, out[-300:], err[-300:], cps))
@@ -485,14 +490,14 @@ if shutil.which("bash") and shutil.which("sha256sum"):
         with open(pl) as f:
             dp_opt.append(f.read().split("\n")[:-1])
     opt_src = {}
-    for n in ("gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_boot.py", "gps_tft.py",
-              "gps_tft_font.py"):
+    for n in ("gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_route.py", "gps_boot.py",
+              "gps_tft.py", "gps_tft_font.py"):
         with open(os.path.join(ROOT, n)) as f:
             opt_src[n] = [ln for ln in f.read().splitlines()
                           if re.match(r"\s*assert\b", ln) or "__debug__" in ln]
     check("DEPLOY-OPT3: deploy.sh compiles with -O3, plain and FORCE_MPY; no "
           "assert or __debug__ in what is compiled that way",
-          len(dp_opt) == 2 and all(len(c) == 5 and all("-O3" in x.split() for x in c)
+          len(dp_opt) == 2 and all(len(c) == 6 and all("-O3" in x.split() for x in c)
                                    for c in dp_opt)
           and not any(opt_src.values()), repr((dp_opt, opt_src)))
     rc, out, err, dev, calls = deploy_run({"FAKE_FREE_BLOCKS": "3"})
@@ -588,12 +593,21 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           and not [c for call in calls_c for c in call if c[0] == "cp"]
           and rc_p == 0 and dev_file(dev_p, "gps_clock.mpy") is not None
           and sorted(c[1] for call in calls_p for c in call if c[0] == "cp")
-          == ["gps_clock.mpy", "gps_logger.mpy", "gps_receiver.mpy", "gps_tft.mpy",
-              "gps_tft_font.mpy", "main.py", "web.html.gz"],
+          == ["gps_clock.mpy", "gps_logger.mpy", "gps_receiver.mpy", "gps_route.mpy",
+              "gps_tft.mpy", "gps_tft_font.mpy", "main.py", "web.html.gz"],
           "%r %r" % ((rc_c, err_c[-200:]), (rc_p, err_p[-200:])))
     # DEPLOY-RX: gps_receiver.py the same way: compared (RX), installed on a
     # plain board, a stale frozen one stops naming it
     rc_r, out_r, err_r, dev_r, calls_r = deploy_run({"FAKE_FROZEN": "rx-stale"})
+    # DEPLOY-ROUTE: gps_route.py (the display's route, split out of the
+    # logger) the same way (ROUTE)
+    rc_rt, out_rt, err_rt, dev_rt, calls_rt = deploy_run({"FAKE_FROZEN": "route-stale"})
+    check("DEPLOY-ROUTE: a frozen gps_route.py not this one stops, naming it; a plain board "
+          "gets gps_route.mpy",
+          rc_rt != 0 and "gps_route.py" in err_rt
+          and not [c for call in calls_rt for c in call if c[0] == "cp"]
+          and dev_file(dev_p, "gps_route.mpy") is not None,
+          "%r" % ((rc_rt, err_rt[-200:]),))
     check("DEPLOY-TFT: a plain board gets the display's modules too (its TFT stayed dark: "
           "tft ImportError)", dev_file(dev_p, "gps_tft.mpy") is not None
           and dev_file(dev_p, "gps_tft_font.mpy") is not None, repr(sorted(os.listdir(dev_p))))
@@ -747,7 +761,7 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           "the first session: a page tools/web_min.py refuses stops the deploy "
           "with the board untouched (no session, no reset)",
           dp_local[0] != 0 and dp_local[1:] == (True, [], [], b"old main")
-          and rc == 0 and dp_first == 5,
+          and rc == 0 and dp_first == 6,
           repr(dp_local + (rc, dp_first)))
 else:
     skip_check("DEPLOY", "no bash/sha256sum")
@@ -826,6 +840,7 @@ def build_run(args, env_extra, dirty=False):
     shutil.copy(os.path.join(ROOT, "gps_logger.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_clock.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_receiver.py"), work)
+    shutil.copy(os.path.join(ROOT, "gps_route.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_boot.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_tft.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_tft_font.py"), work)
@@ -847,7 +862,7 @@ def build_run(args, env_extra, dirty=False):
     git = ["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run(git + ["init", "-q"], check=True)
     subprocess.run(git + ["add", "gps_logger.py", "gps_clock.py", "gps_receiver.py",
-                          "gps_boot.py", "gps_tft.py", "gps_tft_font.py",
+                          "gps_route.py", "gps_boot.py", "gps_tft.py", "gps_tft_font.py",
                           "web.html"], check=True)
     cenv = dict(os.environ)
     # a fixed commit time (BUILD), else now; in UTC either way: the commit
@@ -949,7 +964,7 @@ if all(shutil.which(t) for t in ("bash", "sha256sum", "git", "make")):
     with open(os.path.join(work_s3, "firmware", "manifest.py")) as f:
         man_s3 = re.findall(man_re, f.read())
     opt3 = [(n, ", opt=3") for n in ("gps_logger", "gps_clock", "gps_receiver",
-                                     "gps_boot", "gps_tft", "gps_tft_font")]
+                                     "gps_route", "gps_boot", "gps_tft", "gps_tft_font")]
     check("BUILD-OPT3: the frozen modules with code leave the line numbers out "
           "(opt=3: ~10 KB of the logger), the display's too",
           rc == 0 and rc_s3 == 0 and all(x in man_s3 for x in opt3)
@@ -1242,6 +1257,13 @@ if all(shutil.which(t) for t in ("bash", "sha256sum", "git", "make")):
           rc6 == 0 and 'module("gps_receiver.py", base_path' in m6
           and fr6.get("RX") == hashlib.sha256(rx6).hexdigest(),
           repr({k: fr6.get(k) for k in ("COMMIT", "SHA", "RX")}))
+    with open(os.path.join(work6, "gps_route.py"), "rb") as f:
+        route6 = f.read()
+    check("BUILD-ROUTE: gps_route.py is frozen (opt=3) and the marker carries its SHA-256 "
+          "as ROUTE (deploy.sh compares it)",
+          rc6 == 0 and 'module("gps_route.py", base_path' in m6
+          and fr6.get("ROUTE") == hashlib.sha256(route6).hexdigest(),
+          repr({k: fr6.get(k) for k in ("COMMIT", "SHA", "ROUTE")}))
     # BUILD-PUBLISH-GZ: the board keeps only the gzip page: the manifest
     # names /web.html.gz alone, made with the board's small window (it
     # inflates it for a client without gzip); an older firmware (after a

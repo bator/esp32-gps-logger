@@ -630,6 +630,31 @@ check("home_pos file round trip", len(hp) == 4
               for a, b in zip(hp, [(47.123456, 19.654321), (-33.5, -70.25),
                                    (10.5, -20.25), (11, 12)])))
 
+# gps_route (the display's route, split out of the logger): bound to this
+# logger by sys.modules[__name__] at its import, and its save and load go
+# through the logger's free(), MIN_FREE, _stamp, os and open
+import gps_route
+_rtf = "/tmp/gps-logger-smoke-route-%d.bin" % time.ticks_ms()
+gps_route.ROUTE_FILE = _rtf
+_R = gps_route._Rt
+_rt_free = gl.free                       # (LOG_DIR is not there: free() is
+gl.free = lambda: 1 << 20                # None, the save would skip; set on
+gps_route._rt_start()                    # the logger, seen through L)
+_R.day, _R.n, _R.cm = 1, 0, 0
+gps_route._rt_add(47123456, 19654321, 1)
+gps_route._rt_add(47124456, 19655321, 0)
+gps_route._rt_save(0)
+gl.free = _rt_free
+_R.n = 0
+_rt_ok = gps_route._rt_load()
+check("gps_route bound to the logger; a route saved and read back through it",
+      gps_route.L is gl and gl._Rt is _R and _rt_ok and _R.n == 2 and _R.day == 1
+      and _R.pts[2] >> 1 == 47124456 and _R.pts[3] == 19655321)
+try:
+    os.remove(_rtf)
+except OSError:
+    pass
+
 # 2026-11 review: the real things only this port has. The real gc, the real
 # poll on a real socket, what the passes without a client allocate
 if sys.implementation.name == "micropython":
