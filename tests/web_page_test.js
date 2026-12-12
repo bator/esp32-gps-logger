@@ -17,7 +17,7 @@ const v = ctx.view(d);
 const SHOWN = ("fix sats hdop utc position nmea rx_bytes rx_age_s good_age_s gps_boots gps_loops " +
   "receiver setup_ok points left files bad_files sent upload upload_err upload_age_s days day_span stay uptime prev_run " +
   "boot_cause temp battery mhz mem heap_kb idf flash_kb wifi rssi pulses fw ota ota_pend prev_end fw_build").split(" ");
-const OTHER = ["device", "refresh_s", "diag", "satellites", "satellites_age_s", "std", "prev_uptime", "web_errs", "tick_bugs", "diag_errs",
+const OTHER = ["device", "refresh_s", "map_tiles", "map_geocode", "diag", "satellites", "satellites_age_s", "std", "prev_uptime", "web_errs", "tick_bugs", "diag_errs",
   "vbat", "vbat_swing", "vbat_pct", "vbat_left_s", "vbat_err", "track_drop", "write_errs", "q_thin", "pos6", "err_files", "tls", "hist_errs"];
 const labeled = new Set(OTHER);
 for (const k of SHOWN) labeled.add(k);
@@ -1283,6 +1283,75 @@ ft.keyHash = (function () {
   c.location.hash = "#k=50%off";          // (a bad escape: "1", not the match)
   c.own(x);
   return got;
+})();
+// 14. .env's MAP_TILES / MAP_GEOCODE (status.json map_tiles, map_geocode):
+// the tiles and the address from there; "" turns them off; unset, the page's own
+ft.mapHosts = (function () {
+  const run = (extra) => {
+    const q = page(1600), c = q.c;
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1}, extra);
+    q.xhrs[0].responseText = JSON.stringify(d);
+    q.xhrs[0].onload();
+    const src = (q.els.tiles && q.els.tiles.innerHTML.match(/src="([^"]*)"/)) || null;
+    c.addr.t = 0;
+    c.addr.at = null;
+    c.addr.busy = false;
+    const n0 = q.xhrs.length;
+    c.addrLoad(47.2, 18.5);
+    const ask = q.xhrs.slice(n0).map((x) => x.url)[0] || null;
+    return [src && src[1].replace(/\d+\/\d+\/\d+\.png$/, ""), ask && ask.split("?")[0], c.TILES, c.ADDR];
+  };
+  const bad = (() => {                    // a reply rewritten on the way: no markup of its own
+    const q = page(1600);
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1},
+      {map_tiles: 'https://x/"><b onclick=x>/'});
+    q.xhrs[0].responseText = JSON.stringify(d);
+    q.xhrs[0].onload();
+    const h = (q.els.tiles && q.els.tiles.innerHTML) || "";
+    return [h.indexOf("<b") < 0 && h.indexOf("&quot;&gt;&lt;b") > 0];
+  })();
+  return [run({}), run({map_tiles: "https://t.example/osm/", map_geocode: "http://10.0.0.5/reverse"}),
+    run({map_tiles: "", map_geocode: ""}), bad];
+})();
+// 15. a key taken out of .env: the page's own again, without a reload; a
+// geocoder with a query of its own gets "&lat="; another geocoder (or none):
+// the old one's names go, and its late answers are not taken
+ft.mapHosts2 = (function () {
+  const q = page(1600), c = q.c;
+  const poll = (extra) => {
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1}, extra);
+    const x = st(q).slice(-1)[0];
+    x.responseText = JSON.stringify(d);
+    x.onload();
+    c.tick();
+  };
+  poll({map_tiles: "https://t.example/osm/", map_geocode: "https://g.example/reverse?key=abc"});
+  const set = [c.TILES, c.ADDR];
+  c.addr.t = 0; c.addr.at = null; c.addr.busy = false;
+  const n0 = q.xhrs.length;
+  c.addrLoad(47.2, 18.5);
+  const ax = q.xhrs.slice(n0)[0];
+  const url = ax && ax.url;
+  ax.status = 200;
+  ax.responseText = JSON.stringify({features: [{properties: {street: "Fő utca", housenumber: "1", city: "Kisváros"}}]});
+  ax.onload();
+  const had = !!c.addr.a;
+  c.places["47.200,18.500"] = "Kisváros";
+  // the geocoder off: its address and places go; a late answer of the old one is not taken
+  c.addr.t = 0; c.addr.at = null; c.addr.busy = false;
+  const n1 = q.xhrs.length;
+  c.addrLoad(47.3, 18.6);
+  const late = q.xhrs.slice(n1)[0];
+  poll({map_tiles: "https://t.example/osm/", map_geocode: ""});
+  late.status = 200;
+  late.responseText = ax.responseText;
+  late.onload();
+  const off = [c.ADDR, c.addr.a, Object.keys(c.places).length];
+  // both keys out of .env: the page's own again
+  poll({});
+  return [set, url && url.indexOf("https://g.example/reverse?key=abc&lat=") === 0, had, off,
+    [c.TILES === "https://atlas.crusand.org/tiles/geoapify/",
+     c.ADDR === "https://atlas.crusand.org/api/v1/photon/reverse"]];
 })();
 v.feat = ft;
 process.stdout.write(JSON.stringify(v));
