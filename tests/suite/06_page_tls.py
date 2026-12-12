@@ -2653,12 +2653,13 @@ else:
                "https://atlas.crusand.org/api/v1/photon/reverse"]
     check("SP-MAP-HOSTS: the tiles and the address from status.json's "
           "map_tiles / map_geocode (.env MAP_TILES, MAP_GEOCODE); \"\" draws "
-          "no tile and asks no address; without them the page's own",
+          "no tile and asks no address; without them the page's own; a "
+          "tile URL rewritten on the way brings no markup (escaped)",
           ft.get("mapHosts") == [
               _mh_def + _mh_def,
               ["https://t.example/osm/", "http://10.0.0.5/reverse",
                "https://t.example/osm/", "http://10.0.0.5/reverse"],
-              [None, None, "", ""]],
+              [None, None, "", ""], [True]],
           repr(ft.get("mapHosts")))
     check("SP-KEY-HASH: the X-GPS key is read from #k= at each request (one "
           "typed in after a 403 counts at once); none is 1",
