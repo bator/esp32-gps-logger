@@ -17,7 +17,7 @@ const v = ctx.view(d);
 const SHOWN = ("fix sats hdop utc position nmea rx_bytes rx_age_s good_age_s gps_boots gps_loops " +
   "receiver setup_ok points left files bad_files sent upload upload_err upload_age_s days day_span stay uptime prev_run " +
   "boot_cause temp battery mhz mem heap_kb idf flash_kb wifi rssi pulses fw ota ota_pend prev_end fw_build").split(" ");
-const OTHER = ["device", "refresh_s", "diag", "satellites", "satellites_age_s", "std", "prev_uptime", "web_errs", "tick_bugs", "diag_errs",
+const OTHER = ["device", "refresh_s", "map_tiles", "map_geocode", "diag", "satellites", "satellites_age_s", "std", "prev_uptime", "web_errs", "tick_bugs", "diag_errs",
   "vbat", "vbat_swing", "vbat_pct", "vbat_left_s", "vbat_err", "track_drop", "write_errs", "q_thin", "pos6", "err_files", "tls", "hist_errs"];
 const labeled = new Set(OTHER);
 for (const k of SHOWN) labeled.add(k);
@@ -1283,6 +1283,26 @@ ft.keyHash = (function () {
   c.location.hash = "#k=50%off";          // (a bad escape: "1", not the match)
   c.own(x);
   return got;
+})();
+// 14. .env's MAP_TILES / MAP_GEOCODE (status.json map_tiles, map_geocode):
+// the tiles and the address from there; "" turns them off; unset, the page's own
+ft.mapHosts = (function () {
+  const run = (extra) => {
+    const q = page(1600), c = q.c;
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1}, extra);
+    q.xhrs[0].responseText = JSON.stringify(d);
+    q.xhrs[0].onload();
+    const src = (q.els.tiles && q.els.tiles.innerHTML.match(/src="([^"]*)"/)) || null;
+    c.addr.t = 0;
+    c.addr.at = null;
+    c.addr.busy = false;
+    const n0 = q.xhrs.length;
+    c.addrLoad(47.2, 18.5);
+    const ask = q.xhrs.slice(n0).map((x) => x.url)[0] || null;
+    return [src && src[1].replace(/\d+\/\d+\/\d+\.png$/, ""), ask && ask.split("?")[0], c.TILES, c.ADDR];
+  };
+  return [run({}), run({map_tiles: "https://t.example/osm/", map_geocode: "http://10.0.0.5/reverse"}),
+    run({map_tiles: "", map_geocode: ""})];
 })();
 v.feat = ft;
 process.stdout.write(JSON.stringify(v));

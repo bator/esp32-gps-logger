@@ -17683,6 +17683,17 @@ else:
           "closed); a 503 too", ft.get("hist403") == [1, False, True, False, False]
           and ft.get("hist503") == ft.get("hist403"),
           repr((ft.get("hist403"), ft.get("hist503"))))
+    _mh_def = ["https://atlas.crusand.org/tiles/geoapify/",
+               "https://atlas.crusand.org/api/v1/photon/reverse"]
+    check("SP-MAP-HOSTS: the tiles and the address from status.json's "
+          "map_tiles / map_geocode (.env MAP_TILES, MAP_GEOCODE); \"\" draws "
+          "no tile and asks no address; without them the page's own",
+          ft.get("mapHosts") == [
+              _mh_def + _mh_def,
+              ["https://t.example/osm/", "http://10.0.0.5/reverse",
+               "https://t.example/osm/", "http://10.0.0.5/reverse"],
+              [None, None, "", ""]],
+          repr(ft.get("mapHosts")))
     check("SP-KEY-HASH: the X-GPS key is read from #k= at each request (one "
           "typed in after a 403 counts at once); none is 1",
           ft.get("keyHash") == ["X-GPS=abc", "X-GPS=d/e", "X-GPS=1", "X-GPS=1"],
@@ -17940,11 +17951,11 @@ if os.path.exists(_wm_gz):
         _wm_data = f.read()
 _wm_w = gl.WEB_GZ_WBITS
 check("WEB-MIN-PAGE: the page stripped and gzipped with the board's window, no name or "
-      "mtime, not over 25800 B (35.7 KB, then 28.5 before A+C; 25000 until the battery icon, 25400 until the X-GPS key, 25600 until the picked trip kept by its start, 25700 until Config by boot); the CSS and the markup only lose comments and "
+      "mtime, not over 25900 B (35.7 KB, then 28.5 before A+C; 25000 until the battery icon, 25400 until the X-GPS key, 25600 until the picked trip kept by its start, 25700 until Config by boot, 25800 until MAP_TILES); the CSS and the markup only lose comments and "
       "white space; stripping again changes nothing; web.html itself keeps its comments",
       web_min and _wm_r.returncode == 0
       and _gunzip_w(_wm_data, _wm_w) == _wm_page.encode("utf-8") and _wm_data[4:8] == b"\0\0\0\0"
-      and web_min.wbits() == _wm_w and 0 < len(_wm_data) <= 25800
+      and web_min.wbits() == _wm_w and 0 < len(_wm_data) <= 25900
       and web_min.minify(_wm_page) == _wm_page and "<!--" not in _wm_page
       and "/*" not in _wm_page[_wm_page.index("<style>"):_wm_page.index("</style>")]
       and _wm_css(_wm_page) == _wm_css(page_src) and _wm_html(_wm_page) == _wm_html(page_src)
@@ -34445,6 +34456,56 @@ check("VBAT-R5: a failed or a wide read at boot is measured again VBAT_BOOT_GAP 
                          [0, gl.VBAT_BOOT_GAP, 2 * gl.VBAT_BOOT_GAP],
                          [gl.VBAT_BOOT_GAP, 2 * gl.VBAT_BOOT_GAP])] * 2
       and r5["low_ffl"] == (10 + 30 + gl.VBAT_CUT_GAP, 2 * gl.VBAT_CUT_GAP), repr(r5))
+
+# MAP-ENV: the status page's map tiles and reverse geocoder from .env
+# (MAP_TILES, MAP_GEOCODE): status.json carries them only when set, "0" /
+# "off" turns one off (""), a value the page could not put into an
+# <img src="..."> as it is is refused with a diag line, the default kept
+_me_said = []
+_me_say = gl._say
+gl._say = _me_said.append
+try:
+    _me = {}
+    gl._map_env({})
+    _me["unset"] = (gl.MAP_TILES, gl.MAP_GEOCODE, gl._map_json())
+    gl._map_env({"MAP_TILES": "https://tiles.example.org/osm/",
+                 "MAP_GEOCODE": "http://192.168.1.5:2322/reverse"})
+    _me["set"] = (gl.MAP_TILES, gl.MAP_GEOCODE,
+                  json.loads("{" + gl._map_json()[1:] + "}"))
+    gl._map_env({"MAP_TILES": "off", "MAP_GEOCODE": "0"})
+    _me["off"] = (gl.MAP_TILES, gl.MAP_GEOCODE, gl._map_json())
+    _me["bad"] = []
+    for k_, v_ in (("MAP_TILES", "https://tiles.example.org/osm"),      # no /
+                   ("MAP_TILES", 'https://x.org/"><script>/'),
+                   ("MAP_TILES", "ftp://x.org/"),
+                   ("MAP_TILES", "https://"),
+                   ("MAP_GEOCODE", "https://x.org/a b"),
+                   ("MAP_GEOCODE", "https://x.org/" + "a" * gl.MAP_URL_MAX),
+                   ("MAP_GEOCODE", "javascript:alert(1)")):
+        del _me_said[:]
+        gl._map_env({k_: v_})
+        _me["bad"].append((gl.MAP_TILES, gl.MAP_GEOCODE, len(_me_said),
+                           all(v_ not in l_ for l_ in _me_said)))
+    gl.MAP_TILES = "https://t.example/"
+    _me_parts = "".join(gl._web_json_parts([], []))
+    gl.MAP_TILES = None
+    _me["json"] = json.loads(_me_parts).get("map_tiles")
+finally:
+    gl._say = _me_say
+    gl.MAP_TILES = gl.MAP_GEOCODE = None
+check("MAP-ENV: MAP_TILES / MAP_GEOCODE unset send nothing (the page's "
+      "defaults), set go into status.json, 0/off are off (\"\")",
+      _me["unset"] == (None, None, "")
+      and _me["set"] == ("https://tiles.example.org/osm/",
+                         "http://192.168.1.5:2322/reverse",
+                         {"map_tiles": "https://tiles.example.org/osm/",
+                          "map_geocode": "http://192.168.1.5:2322/reverse"})
+      and _me["off"] == ("", "", ',"map_tiles":"","map_geocode":""')
+      and _me["json"] == "https://t.example/", repr(_me))
+check("MAP-ENV: a tile URL without its closing /, a quote or a space, not "
+      "http(s), no host or too long is refused: one diag line without the "
+      "value, the page's default",
+      _me["bad"] == [(None, None, 1, True)] * 7, repr(_me["bad"]))
 
 _run_ended.append(1)
 _summary()

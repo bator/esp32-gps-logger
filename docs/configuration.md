@@ -146,6 +146,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `KEY_EVERY` | 64 | Delta records between two keyframes of a `.trb` |
 | `HIST_DIR` / `HIST_DAYS` / `HIST_REPLY` | `/hist` / 7 / 16 KB | The day history for the page's map (a `.trb` per UTC day), days kept, text bytes about per `/hist` reply (and bytes at most per `/diag` reply) |
 | `WEB_AWAY` | off | The page served, and the radio kept on for it, on non-home networks too (`.env` `WEB_AWAY`) |
+| `MAP_TILES` / `MAP_GEOCODE` | unset | The status page's map tiles and reverse geocoder instead of its own (`.env` `MAP_TILES`, `MAP_GEOCODE`; `MAP_URL_MAX` = 200 characters at most) |
 | `SV_POLL` | 60 s | A satellite list younger than two of these gives the used count (else GGA) |
 | `GSA_EVERY` / `GSA_MAX` | 5 s / 8 | GSA round interval; more GSA a second means the rate was not taken |
 | `SEEN_WAIT` | 60 s | Least time between home-seen wakes |
