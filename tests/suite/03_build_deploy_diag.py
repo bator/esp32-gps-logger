@@ -375,7 +375,10 @@ def deploy_run(env_extra):
             f.write('COMMIT = "%s"\n' % {"quote": "ab'c", "dirty": "abc1234-dirty"}.get(
                 fz, "abc1234"))                 # "old": no SHA (first builds)
             if fz != "old":
-                f.write('SHA = "%s"\n' % (sha if fz != "stale" else "0" * 64))
+                f.write('SHA = "%s"\n' % (sha if fz not in ("stale", "stale-route")
+                                           else "0" * 64))
+            if fz in ("route", "stale-route"):      # (a marker that has ROUTE alone:
+                f.write('ROUTE = "%s"\n' % route_sha)   # FORCE_MPY needs it)
             if fz in ("full", "tft-stale", "boot-stale", "clock-stale", "rx-stale",
                       "route-stale", "quote",
                       "dirty"):                 # a marker with the
@@ -484,7 +487,7 @@ if shutil.which("bash") and shutil.which("sha256sum"):
     # numbers out, as the frozen firmware does (108097 -> 97980 B on xtensawin);
     # -O3 would drop an assert or a __debug__ branch too: there must be none
     dp_opt = []
-    for extra in ({}, {"FAKE_FROZEN": "1", "FORCE_MPY": "1"}):
+    for extra in ({}, {"FAKE_FROZEN": "route", "FORCE_MPY": "1"}):
         pl = os.path.join(tempfile.mkdtemp(dir=dp_td), "py.log")
         deploy_run(dict(extra, FAKE_PY_LOG=pl))
         with open(pl) as f:
@@ -655,7 +658,16 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           rc == 0 and "Deployed" in out and os.listdir(_dt_tmp) == [],
           "rc=%d %r" % (rc, os.listdir(_dt_tmp)))
     # DEPLOY-FORCE-MPY: the emergency path installs the .mpy over the frozen
-    rc, out, err, dev, calls = deploy_run({"FAKE_FROZEN": "stale",
+    rc_o, out_o, err_o, dev_o, calls_o = deploy_run({"FAKE_FROZEN": "stale",
+                                                     "FORCE_MPY": "1"})
+    check("DEPLOY-FORCE-MPY-OLD: FORCE_MPY=1 on a firmware from before gps_route.py "
+          "(no ROUTE in its marker) stops before copying: after a rolled-back OTA its "
+          "gps_boot would put gps_logger.mpy back without gps_route.mpy",
+          rc_o != 0 and "gps_route.py" in err_o
+          and not [c for call in calls_o for c in call if c[0] == "cp"]
+          and dev_file(dev_o, "gps_logger.mpy") == b"OLD MODULE",
+          "rc=%d %r" % (rc_o, err_o[-300:]))
+    rc, out, err, dev, calls = deploy_run({"FAKE_FROZEN": "stale-route",
                                            "FORCE_MPY": "1"})
     check("DEPLOY-FORCE-MPY: FORCE_MPY=1 installs gps_logger.mpy on frozen "
           "firmware, loudly", rc == 0 and dev_file(dev, "gps_logger.mpy")

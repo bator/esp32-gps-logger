@@ -325,7 +325,16 @@ SEEN_RESET=0
 case "$FROZEN" in
     frozen*)
         read -r _ FCOMMIT FSHA FTFT FBOOT FCLOCK FRX FROUTE <<< "$FROZEN"
-        if [ "${FORCE_MPY:-0}" = 1 ]; then
+        if [ "${FORCE_MPY:-0}" = 1 ] && [ "${FROUTE:--}" = - ]; then
+            # (a firmware from before gps_route.py: an OTA moves both .mpy
+            # aside, and after its rollback that firmware's gps_boot puts
+            # back only the names it knows, gps_logger.mpy without
+            # gps_route.mpy: ImportError at every boot, nothing logged)
+            echo "FORCE_MPY=1 needs a firmware that has gps_route.py frozen; this one ($FCOMMIT) is older:" >&2
+            echo "after a rolled-back OTA it would restore gps_logger.mpy without gps_route.mpy." >&2
+            echo "Run tools/build_firmware.sh --flash first." >&2
+            exit 1
+        elif [ "${FORCE_MPY:-0}" = 1 ]; then
             echo "WARNING: FORCE_MPY=1: installing gps_logger.mpy over the frozen logger ($FCOMMIT)."
             echo "WARNING: it shadows the frozen one and takes ~100 KB of the Python heap again;"
             echo "WARNING: rebuild with tools/build_firmware.sh --flash and deploy again soon."

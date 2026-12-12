@@ -285,7 +285,11 @@ for both scripts; an older build, read as
 ./deploy.sh` deploys main.py and the page anyway. A logger change means building and flashing the
 firmware again. In an emergency `FORCE_MPY=1 ./deploy.sh` installs
 `gps_logger.mpy` on a frozen firmware too, with a warning: it shadows the
-frozen module and takes its ~100 KB of Python heap again. To roll back,
+frozen module and takes its ~100 KB of Python heap again. Not on a
+firmware from before `gps_route.py` (no `ROUTE` in its marker): it stops
+there, as after a rolled-back OTA that firmware's `gps_boot` would put
+`gps_logger.mpy` back without `gps_route.mpy` (an `ImportError` at every
+boot); flash a new firmware first. To roll back,
 write the backup with the `esptool.py` command `--flash` prints, then run
 `./deploy.sh`.
 
