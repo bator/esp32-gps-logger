@@ -737,6 +737,7 @@ def _reload_logger():
     m.HIST_DIR = os.path.join(diag_dir, "hist")         # (day history)
     m.HOME_APS_FILE = None               # tests that keep BSSIDs set a path
     m.HOME_POS_FILE = None               # (and home positions: L-5d)
+    m.SLEEP_FILE = os.path.join(diag_dir, "sleep")   # (never the host's /)
     m.OTA_SEEN = None                    # (the OTA tests' builds go up and
                                          # down: OTA-SEEN sets a path)
     m.WEB = False                        # radio-sleep tests; WEB has its own

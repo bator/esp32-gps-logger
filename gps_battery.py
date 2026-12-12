@@ -1,6 +1,8 @@
 """The battery: the cell's voltage through the Heltec's divider (HELTEC_VBAT),
 its per cent and time left, the battery lines in the diag, the cutoff's
-deep sleep and the wake/brownout checks at boot, the RTC memory they keep.
+deep sleep and the wake/brownout checks at boot, the RTC memory they keep;
+and the idle sleep (_sl_*: a stay's hour or the USER button held, woken by
+that button or the reset button, the gap's anchor points after the wake).
 Frozen with the logger; split out of gps_logger.py, which calls it as
 _bat.<name> and binds L (bind).
 
@@ -497,6 +499,36 @@ def _vbat_sign(t, ms=None, pct=100):
         except Exception:
             pass
 
+def _run_end():
+    """The run ends in a deep sleep (_vbat_cut, _sl_go): what a stay still
+    being proven holds let go as HOLD_RELEASE lets it go (at home the drift
+    near the last fix dropped, the rest written), the open track flushed
+    and closed (it uploads after the wake), then a status line
+    (_diag_final: the next boot's prev_up). -> what the sleep's diag line
+    adds: a drop that raised (`hold release failed`), a close that failed
+    (False, or what it raised) with the batch's lines the sleep loses, ""
+    when all went. Raises nothing."""
+    rel = None
+    sl = L.log.get("still")                # (None: no log yet, nothing held)
+    if sl is not None and not sl["active"]:
+        try:
+            if sl["last_home"] and L._wf.at_home():
+                L._hold_drop(sl, L._still_held(sl))
+        except Exception as e:
+            rel = e
+        sl.update(win_at=None, prev=None, hold_tc=None)
+    try:
+        ok = L._close_file()
+    except Exception as e:
+        ok = e
+    n = len(L.log.get("batch") or ())     # (RAM: gone asleep)
+    L._diag_final()                        # (_vb_say's kept lines first)
+    return "%s%s%s" % (
+        "" if rel is None else ", hold release failed %r" % (rel,),
+        "" if ok is True else ", close failed" + (
+            "" if ok is False else " %r" % (ok,)),
+        ", %d lines lost" % n if n else "")
+
 def _vbat_cut(v):
     """The battery is empty while running: the open track flushed and
     closed (it uploads after the charge), a status line (_diag_final: the
@@ -515,26 +547,7 @@ def _vbat_cut(v):
     in that line too (`hold release failed`), the hold let go all the same:
     the rest is written. The time left's lines _vb_say kept go first
     (_diag_final)."""
-    rel = None
-    sl = L.log.get("still")                # (None: no log yet, nothing held)
-    if sl is not None and not sl["active"]:
-        try:
-            if sl["last_home"] and L._wf.at_home():
-                L._hold_drop(sl, L._still_held(sl))
-        except Exception as e:
-            rel = e
-        sl.update(win_at=None, prev=None, hold_tc=None)
-    try:
-        ok = L._close_file()
-    except Exception as e:
-        ok = e
-    n = len(L.log.get("batch") or ())     # (RAM: gone asleep)
-    L._diag_final()                        # (_vb_say's kept lines first)
-    L._diag_write("battery empty %.2f V, sleeping%s%s%s" % (
-        v, "" if rel is None else ", hold release failed %r" % (rel,),
-        "" if ok is True else ", close failed" + (
-            "" if ok is False else " %r" % (ok,)),
-        ", %d lines lost" % n if n else ""))
+    L._diag_write("battery empty %.2f V, sleeping%s" % (v, _run_end()))
     try:
         L._wf.wifi_stop()
     except Exception:
@@ -753,3 +766,398 @@ def _battery(v, w, left=None):
         else "%d %% (%.2f V)%s" % (_vbat_pct(v), v, "" if left is None
                                    else ", %s left" % _left_text(left)))
 
+
+# --- The idle sleep ------------------------------------------------------------
+# After SLEEP_AFTER s of a stay, or the USER button held SLEEP_HOLD ms: deep
+# sleep until the USER button (ext0: GPIO0 low) or the reset button (EN: a
+# power-on). Its start (the UTC time, the place) goes into SLEEP_FILE; the
+# wake fills the gap with an anchor point every SLEEP_GHOST s at that place,
+# in a track file of its own, once a fix or NTP tells the time (sleep_tick).
+
+_sl_st = [None, None, False, None]       # Stamp the stay began (for the sleep),
+                                         # Stamp the upload wait began, "on
+                                         # USB" said, Mark of the last look
+_sl_p = [None, None, False]              # Marks: the button down since, read
+                                         # last; a hold refused (stuck, not
+                                         # now): the next counts after a release
+_sl_pin = [None]                         # the USER button without a display
+_sl_rec = [None]                         # the gap still to fill: (UTC s since
+                                         # 2020 or -1, lat, lon (None: none),
+                                         # board clock s or -1, why)
+_sl_est = [None]                         # UTC s of the wake by the board clock
+_sl_try = [None]                         # Stamp of a fill that failed
+_sl_t0 = [None]                          # Stamp of the boot (_sl_boot)
+SLEEP_CHECK = 5000                       # ms between the stay's looks (pending()
+                                         # lists the flash)
+
+
+def _open(path, mode):
+    """open(), or the logger's own one where a test set it (gl.open)."""
+    return getattr(L, "open", open)(path, mode)
+
+def _sl_env(env):
+    """SLEEP_AFTER=<0-SLEEP_AFTER_MAX> s of a stay before the idle sleep,
+    0: never (the button's SLEEP_HOLD still sleeps); anything else keeps
+    the default."""
+    v = L._plain(env.get("SLEEP_AFTER"))
+    if not v:
+        return
+    try:
+        n = int(v)
+    except ValueError:
+        n = -1
+    if 0 <= n <= L.SLEEP_AFTER_MAX:
+        L.SLEEP_AFTER = n
+    else:
+        L._env_refused("SLEEP_AFTER", "not 0-%d s" % L.SLEEP_AFTER_MAX,
+                       L.SLEEP_AFTER)
+
+def _sl_rtc_s():
+    """The board clock in seconds since 2020, or None (not set: before
+    2020, no RTC)."""
+    try:
+        t = L.machine.RTC().datetime()
+        if t[0] < 2020:
+            return None
+        return ((L._days(t[0], t[1], t[2]) - L.EPOCH_DAYS) * 86400
+                + t[4] * 3600 + t[5] * 60 + t[6])
+    except Exception:
+        return None
+
+def _sl_load():
+    """SLEEP_FILE's gap (_sl_rec's form), or None: none there; one not of
+    its form is taken off."""
+    try:
+        with _open(L.SLEEP_FILE, "r") as f:
+            w = f.read(200).split()
+    except OSError:
+        return None
+    try:
+        lat = None if w[1] == "-" else float(w[1])
+        lon = None if w[2] == "-" else float(w[2])
+        if lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+        return int(w[0]), lat, lon, int(w[3]), w[4]
+    except (ValueError, IndexError, TypeError):
+        _sl_drop()
+        return None
+
+def _sl_drop():
+    _sl_rec[0] = _sl_est[0] = None
+    try:
+        L.os.remove(L.SLEEP_FILE)
+    except OSError:
+        pass
+
+def _sl_boot(idle):
+    """At boot: a gap SLEEP_FILE kept (the idle sleep's) is to be filled
+    (_sl_ghosts, from sleep_tick). idle: the wake from that sleep (its
+    mark in RTC memory, cause DEEPSLEEP: the USER button), whose board
+    clock ran on through it: the wake's UTC by it kept (_sl_est) for when
+    no fix or NTP tells the time in SLEEP_CLOCK_WAIT. Otherwise a power-on
+    (the reset button, or the cell empty and charged) or another reset:
+    the board clock starts again, the time waits for a fix or NTP. One
+    diag line. Never raises."""
+    _sl_st[:] = [None, None, False, None]
+    _sl_p[:] = [None, None, False]
+    _sl_est[0] = None
+    _sl_t0[0] = L._stamp()
+    try:
+        r = _sl_rec[0] = _sl_load()
+        if r is None:
+            return
+        how = "button" if idle else (
+            "reset" if L._cause() == getattr(L.machine, "PWRON_RESET", 1)
+            else "boot %s" % L._cause())
+        if idle and r[3] >= 0:
+            t = _sl_rtc_s()
+            e = None if t is None or r[0] < 0 else r[0] + t - r[3] - L._stamp()
+            if e is not None and e > r[0]:
+                _sl_est[0] = e
+        L._diag_write("sleep woke: %s%s" % (
+            how, "" if _sl_est[0] is None
+            else ", %s asleep by the board clock" % L._hms(_sl_est[0] - r[0])))
+    except Exception as e:
+        L._bug_once("bug sleep boot %s" % repr(e)[:60], ("sleep boot", type(e)))
+
+def _sl_ghosts(r, end, src):
+    """The gap of r (_sl_rec) up to end (UTC s since 2020: the wake) as a
+    track file of anchor points every SLEEP_GHOST s from its start (not at
+    it: the stay's own points are there), SLEEP_GHOST_MAX of it at most,
+    "lat,lon,,,time" as _still_heartbeat writes them: a .trk named after
+    the first (the next second while one of that name is there), written
+    as .tmp and renamed, so the upload never takes half of it. None for a
+    gap without a start time or a place, or under SLEEP_GHOST. Then
+    SLEEP_FILE goes, a diag line says it. A write that failed (a full
+    flash: MIN_FREE kept) raises: the gap is kept, sleep_tick tries again."""
+    s0, lat, lon = r[0], r[1], r[2]
+    g = L.SLEEP_GHOST
+    n = 0
+    if s0 >= 0 and lat is not None and end > s0:
+        n = (min(end, s0 + L.SLEEP_GHOST_MAX) - s0 - 1) // g
+    if n > 0:
+        fr = L.free()
+        if fr is not None and fr < L.MIN_FREE + 48 * n + 1024:
+            raise OSError(28, "no room for the sleep's %d points" % n)
+        try:
+            L.os.mkdir(L.LOG_DIR)
+        except OSError:
+            pass
+        t1 = s0 + g
+        name = L._tcn(L._stamp_s(t1)[1])
+        for i in range(60):
+            p = L.LOG_DIR + "/" + name
+            if L._size_or_gone(p + ".trk") is None and \
+                    L._size_or_gone(p + L.TRB) is None:
+                break
+            name = L._tcn(L._stamp_s(t1 + i + 1)[1])
+        tmp = p + ".trk.tmp"
+        c = "%.6f,%.6f,,," % (lat, lon)
+        with _open(tmp, "w") as f:
+            f.write("#TRK1\n")
+            for k in range(n):
+                f.write(c + L._stamp_s(t1 + k * g)[1] + "\n")
+                if k % 100 == 99:
+                    L.feed()
+            f.write(L.FOOTER)
+        L.os.rename(tmp, p + ".trk")
+    L._diag_write("sleep gap %s %s: %d points (%s)" % (
+        "-" if s0 < 0 else L._stamp_s(s0)[0],
+        "-" if end is None or s0 < 0 else L._hms(max(0, end - s0)), n, src)
+        + ("" if lat is not None else ", no place"))
+    _sl_drop()
+
+def _sl_ghost_tick():
+    """The gap's end, once known: the wake's UTC by a fix's clock or NTP's
+    (its time now less the uptime), else after SLEEP_CLOCK_WAIT by the
+    board clock (_sl_est: a wake from the idle sleep only)."""
+    r = _sl_rec[0]
+    if r is None or L._recent_s(_sl_try[0], 60):
+        return
+    c = L.log.get("clock")
+    src = "gps"
+    if c is None:
+        c, src = L._ntp[0], "ntp"
+    if c is not None:
+        end = L._utc_s(c) - L._stamp()
+    elif _sl_est[0] is not None and L._age_s(_sl_t0[0]) >= L.SLEEP_CLOCK_WAIT:
+        end, src = _sl_est[0], "board clock"
+    else:
+        return
+    try:
+        _sl_ghosts(r, end, src)
+    except Exception as e:               # (kept: again in a minute)
+        _sl_try[0] = L._stamp()
+        L._bug_once("bug sleep gap %s" % repr(e)[:60], ("sleep gap", type(e)))
+
+def _sl_pressed():
+    """The USER button is down (the display's pin, or one of its own
+    without a display). Never raises."""
+    try:
+        t = L._tft
+        if t is not None:
+            return t.pressed()
+        p = _sl_pin[0]
+        if p is None:
+            p = _sl_pin[0] = L.Pin(L.HELTEC_USER, L.Pin.IN, L.Pin.PULL_UP)
+        return not p.value()
+    except Exception:
+        return False
+
+def _sl_still():
+    """A stay as the display counts one (_tft_light): the GPS says the
+    board has not moved, or it is on the home network without a usable fix
+    for STILL_GAP (on a desk indoors)."""
+    sl = L.log["still"]
+    return sl["active"] or (L._wf.at_home() and not L._recent_s(
+        sl["last_at"], L.STILL_GAP // 1000))
+
+def _sl_busy():
+    """Why the board must not sleep now, or None: the boot not proven yet
+    (BOOT_OK_MS), an update pending its health check (a deep sleep's wake
+    is a reset: the bootloader rolls a pending image back) or being
+    fetched."""
+    if not L._boot_ok_done:
+        return "booting"
+    o = L.ota
+    if o.get("pend") is not None and not o.get("confirmed"):
+        return "update pending"
+    if o.get("state") in ("checking", "downloading"):
+        return "update"
+    return None
+
+def sleep_tick(now):
+    """The gap of a sleep before filled once its end is known
+    (_sl_ghost_tick). The USER button held SLEEP_HOLD ms (read on each
+    pass, its last read under a second before: a pass that blocked, a POST,
+    starts the count again) sleeps (_sl_go); refused, the next hold counts
+    once it was let go (a stuck button: one line, not one every
+    SLEEP_HOLD + SLEEP_RELEASE). Every SLEEP_CHECK: a stay
+    SLEEP_AFTER s old sleeps (not on a USB host's SOFs, a computer: said
+    once a stay), on WiFi first the track closed and what waits for upload
+    sent, SLEEP_UP_WAIT s at most."""
+    _sl_ghost_tick()
+    p = _sl_p
+    if _sl_pressed():
+        if p[2]:
+            return
+        if p[0] is None or p[1] is None or L._age(now, p[1]) > 1000:
+            p[0] = now
+        p[1] = now
+        if L._age(now, p[0]) >= L.SLEEP_HOLD:
+            p[0] = p[1] = None
+            p[2] = True                  # (back: the sleep refused)
+            _sl_go("button")
+        return
+    p[0] = p[1] = None
+    p[2] = False
+    s = _sl_st
+    if not L.SLEEP_AFTER or L._recent(now, s[3], SLEEP_CHECK):
+        return
+    s[3] = now
+    if not _sl_still():
+        s[0] = s[1] = None
+        s[2] = False
+        return
+    if s[0] is None:
+        s[0] = L._stamp()
+        return
+    if L._age_s(s[0]) < L.SLEEP_AFTER or _sl_busy() is not None:
+        return
+    if _usb_host():
+        if not s[2]:
+            s[2] = True
+            L._diag_write("sleep kept: on USB")
+        return
+    if L._wf.wifi["state"] == "connected":
+        if s[1] is None:
+            if L.log["file"] is not None or L.pending():
+                s[1] = L._stamp()
+                L._close_file()
+                return
+        elif L._age_s(s[1]) < L.SLEEP_UP_WAIT and L.pending():
+            return
+    _sl_go("idle")
+
+def _sl_wake_src():
+    """The USER button (GPIO0, low when pressed) wakes the deep sleep:
+    ext0, whose pad the RTC keeps on. Raises when it cannot be (no esp32
+    module: a host's tests)."""
+    e = L.esp32
+    e.wake_on_ext0(L.Pin(L.HELTEC_USER, L.Pin.IN, L.Pin.PULL_UP),
+                   e.WAKEUP_ALL_LOW)
+
+def _sl_lora():
+    """The SX1262 (on the board, never used: ~0.6 mA in the standby it
+    powers up in) to its cold sleep (SetSleep 0x84 0x00, 160 nA) over a
+    SoftSPI, BUSY waited for 20 ms at most, NSS then held high through the
+    deep sleep (its falling edge would wake it). -> whether it went; never
+    raises. Not measured on the board."""
+    try:
+        nss, sck, mosi, miso, busy = L.HELTEC_LORA
+        cs = L.Pin(nss, L.Pin.OUT, value=1)
+        b = L.Pin(busy, L.Pin.IN)
+        spi = L.machine.SoftSPI(baudrate=1000000, polarity=0, phase=0,
+                                sck=L.Pin(sck), mosi=L.Pin(mosi),
+                                miso=L.Pin(miso))
+        t = L.time.ticks_ms()
+        while b.value() and L.time.ticks_diff(L.time.ticks_ms(), t) < 20:
+            L.time.sleep_ms(1)
+        cs(0)
+        spi.write(b"\x84\x00")
+        cs(1)
+        L.Pin(nss, L.Pin.OUT, value=1, hold=True)
+        return True
+    except Exception:
+        return False
+
+def _sl_save(why):
+    """The gap's start into SLEEP_FILE: the UTC time (a fix's clock, else
+    NTP's; -1 without), the stay's anchor (else the last point; "-"
+    without), the board clock once set (-1 otherwise: it starts at 2000
+    each boot) and why. A gap not filled yet (no time since its wake) is
+    kept: the next one's fill starts from it. -> the line, or None."""
+    if _sl_rec[0] is not None:
+        return None
+    c = L.log.get("clock") or L._ntp[0]
+    s0 = L._utc_s(c) if c is not None else -1
+    sl = L.log.get("still") or {}
+    pos = (sl.get("anchor") if sl.get("active") else None) or L.log.get("prev")
+    rtc = _sl_rtc_s() if L._rtc_set[0] else None
+    line = "%d %s %s %d %s\n" % (
+        s0, "-" if pos is None else "%.6f" % pos[0],
+        "-" if pos is None else "%.6f" % pos[1],
+        -1 if rtc is None else rtc, why)
+    with _open(L.SLEEP_FILE, "w") as f:
+        f.write(line)
+    return line
+
+def _sl_go(why):
+    """Into the idle sleep (why: "idle", "button"), unless _sl_busy (a diag
+    line; the stay's hour starts again). The display dark at once (what the
+    button shows), then the button's release waited for (held, ext0 fires
+    at once): held past SLEEP_RELEASE it is stuck, no sleep. Then the ext0
+    wake (none to be had: no sleep), the run's end (_run_end), the gap's
+    start (_sl_save), one diag line, the radio off, the display off, the
+    mark in RTC memory (_idle_woke: the wake boots as a reset), the
+    SX1262, the battery's divider and the GNSS's rail (Vext: the receiver,
+    its LNA, the TFT) off and held, deep sleep with no timer. Never returns
+    on the board."""
+    b = _sl_busy()
+    if b is not None:
+        L._diag_write("sleep %s: not now, %s" % (why, b))
+        _sl_st[0] = L._stamp()
+        return
+    t = L._tft
+    if t is not None:
+        try:
+            t.light(0)
+            L._tft_l[0] = 0              # (lit again by _tft_light if not)
+        except Exception:
+            pass
+    t0 = L.time.ticks_ms()
+    while _sl_pressed():
+        L.feed()
+        L.time.sleep_ms(50)
+        if L._age(L.time.ticks_ms(), t0) >= L.SLEEP_RELEASE:
+            L._diag_write("sleep %s: the button stays down, not sleeping" % why)
+            _sl_st[0] = L._stamp()
+            return
+    L.time.sleep_ms(50)                  # (its bounce)
+    try:
+        _sl_wake_src()
+    except Exception as e:
+        L._diag_write("sleep %s: no button wake %s, not sleeping"
+                      % (why, repr(e)[:60]))
+        _sl_st[0] = L._stamp()
+        return
+    st = _sl_st[0]
+    end = _run_end()
+    try:
+        rec = _sl_save(why)
+    except Exception as e:
+        rec = "failed %r" % (e,)
+    L._diag_write("sleep %s%s%s, gap %s" % (
+        why, "" if st is None or why != "idle"
+        else " after %s still" % L._hms(L._age_s(st)), end,
+        "kept" if rec is None else rec.strip()))
+    try:
+        L._wf.wifi_stop()
+    except Exception:
+        pass
+    if t is not None:
+        try:
+            t.off()
+        except Exception:
+            pass
+    try:
+        _rtc_write(t=b"idle")
+    except Exception:
+        pass
+    _sl_lora()
+    for pin in (L.HELTEC_VBAT_CTL, L.HELTEC_VEXT):
+        try:
+            L.Pin(pin, L.Pin.OUT, value=0, hold=True)
+        except Exception:
+            pass
+    L.machine.deepsleep()

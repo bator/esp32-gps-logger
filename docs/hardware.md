@@ -10,11 +10,12 @@ firmware R6.0.0.0Build3700.
 | Function | GPIO |
 |----------|------|
 | UC6580 TX → ESP RX / ESP TX → UC6580 RX, 115200 baud (UART1; on the battery cutoff's wake, and on a brownout's boot, TX is an input until Vext is on: idle high it drove the unpowered receiver) | 33 / 34 |
-| Vext: high powers the UC6580, its LNA and the TFT (held low through the battery cutoff's deep sleep, and on its wake or a brownout's boot until the battery check lets it boot) | 3 |
-| Battery voltage: VBAT through 390k/100k (×4.9) / divider on (high) | 1 / 2 |
+| Vext: high powers the UC6580, its LNA and the TFT (held low through the battery cutoff's and the idle sleep's deep sleep, and on the cutoff's wake or a brownout's boot until the battery check lets it boot) | 3 |
+| Battery voltage: VBAT through 390k/100k (×4.9) / divider on (high; held low through the idle sleep: 8.6 µA at 4.2 V) | 1 / 2 |
 | TFT (ST7735S, 160×80): SCK / MOSI / CS / DC / RST / backlight | 41 / 42 / 38 / 40 / 39 / 21 |
 | Boot bypass → GND (GPIO0, the button, is the download mode) | 7 |
-| USER button (full backlight for a minute; held at a reset it is the download mode) | 0 |
+| USER button (full backlight for a minute; held 8 s the idle sleep, and it wakes the board from it: ext0, low; held at a reset it is the download mode, not at a deep sleep's wake) | 0 |
+| SX1262 LoRa radio, not used: NSS / SCK / MOSI / MISO / BUSY. Put into its cold sleep (`SetSleep`, 160 nA) before the idle sleep, NSS held high: in the standby it powers up in it draws ~0.6 mA (datasheet), most of the board's sleep draw | 8 / 9 / 10 / 11 / 13 |
 | USB-C: the chip's USB Serial/JTAG (REPL, flashing; no TinyUSB). A host's SOF frame number tells the battery cutoff it is on a computer's USB (`USB_FRAME_REG`, not tried on the board yet) | 19 / 20 |
 
 - **Build:** `tools/build_firmware.sh` with `--migrate` once, `--flash` after. It

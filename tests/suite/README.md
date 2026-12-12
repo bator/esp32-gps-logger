@@ -21,6 +21,7 @@ list below what else it has (by the check names' prefixes).
 | `10_review_rounds.py` | review rounds (RV14, RB, RN, GD) | WiFi |
 | `11_receiver_ota_env.py` | the receiver (RCV), OTA, `.env` | history, the page, deploy |
 | `12_battery.py` | the battery (VBAT) | the receiver, deploy, `.env`, the map hosts |
+| `13_sleep.py` | the idle sleep and its gap (SLEEP) | |
 
 A new check goes at the end of the last part (or of a new `13_*.py`), as
 it went at the end of the one file: moving checks between parts changes
