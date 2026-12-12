@@ -9,7 +9,7 @@ try:
     gl.LOG_DIR = rv_dir
     gl._rcv.reset()
     gl.log_reset()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
     rv_sec = [0]
 
@@ -47,8 +47,8 @@ try:
                                "10.0.0.1"), repr(rv_nets[1]["ip"]))
     reset_wlan()
     gl.ENV_FILE = env_p
-    gl.wifi_reset()
-    gl.wifi_start()
+    gl._wf.wifi_reset()
+    gl._wf.wifi_start()
     check("REVIEW-2: DEVICE_ID with a trailing comment is accepted",
           gl.DEVICE_ID == "car-1" and gl.HOSTNAME == "car-1",
           "%s %s" % (gl.DEVICE_ID, gl.HOSTNAME))
@@ -62,7 +62,7 @@ try:
           rv_nets[0]["ip"] == ("192.168.1.60", "255.255.255.0",
                                "192.168.1.1", "192.168.1.111"),
           repr(rv_nets[0]["ip"]))
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
 
     # REVIEW-3: ticks_ms wraps at 2**30 and ticks_diff is signed
     TP = 1 << 30
@@ -81,10 +81,10 @@ try:
               and gl._waiting(now, now + 1000, gl.UP_WAIT_MAX))
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
-        gl.wifi["failed"]["home"] = gl._stamp() - 6 * 86400  # (a Stamp)
+        gl._wf.wifi_reset()
+        gl._wf.wifi["failed"]["home"] = gl._stamp() - 6 * 86400  # (a Stamp)
         check("REVIEW-3: a failure 6 days ago is not 'recently failed'",
-              gl._recent(now, gl.wifi["failed"].get("home"), gl.FAIL_HOLD)
+              gl._recent(now, gl._wf.wifi["failed"].get("home"), gl.FAIL_HOLD)
               is False)
         gl.st.update(valid=True, date="2026-10-17", time="12:00:00",
                      lat=47.5, lon=19.0, pos_at=0)
@@ -114,7 +114,7 @@ try:
                 os.remove(os.path.join(rv_dir, n))
         gl.up.update(url="https://d.example", key="k", state="idle",
                      next_at=0, hold={done: 0})
-        gl.wifi.update(state="connected", home=True)
+        gl._wf.wifi.update(state="connected", home=True)
         _post_code[0] = 201
         _posts[:] = []
         gl.upload_tick()
@@ -250,7 +250,7 @@ try:
         gl.LOG_DIR = avg_dir
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         settled()
         for sec in range(30):
             for k in range(5):                    # 5 Hz, 1.4 m/s north
@@ -275,7 +275,7 @@ try:
         gl.LOG_DIR = q_dir
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         settled()
         epoch("120200.00", lat="4730.0000")
         epoch("120201.00", lat="4730.0100")
@@ -302,7 +302,7 @@ try:
         gl.LOG_DIR = q_dir
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         settled()
         epoch("120300.00", lat="4730.0000")
         epoch("120301.00", lat="4730.0100")
@@ -565,7 +565,7 @@ try:
         WLAN.scan_aps = aps
         WLAN.ok = set(ok)
         write_env(rv_dir, env_text)
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.up_reset()
         calls = []
         orig_connect = WLAN.connect
@@ -583,11 +583,11 @@ try:
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                gl.wifi_start()
+                gl._wf.wifi_start()
                 drain_wifi()
         finally:
             WLAN.connect = orig_connect
-        return gl.wifi, calls, out.getvalue()
+        return gl._wf.wifi, calls, out.getvalue()
 
     rv_env = ("SSID=home\nWPA2=h\nSSID2=phone\nWPA2_2=p\n"
               "GEO_URL=https://d.example\nAPI_KEY=k\n")
@@ -662,7 +662,7 @@ try:
               and w["ssid"] == "phone", "calls=%s" % calls)
     finally:
         gl.HOME_APS_FILE = saved_haf
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
 
     # STAY: position-based stationary filter. Indoors the GPS speed is noise
     # (measured on the board lying still: p50 5.4 km/h, max 22 km/h), so
@@ -676,9 +676,9 @@ try:
     def sv_reset(home=False):
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.up_reset()
-        gl.wifi.update(state="connected" if home else "offline", home=home)
+        gl._wf.wifi.update(state="connected" if home else "offline", home=home)
         for n in os.listdir(rv_dir):
             os.remove(os.path.join(rv_dir, n))
 
@@ -919,9 +919,9 @@ try:
     _hf_hb = gl._still_heartbeat
     _hf_beats = []
     gl._still_heartbeat = lambda now: _hf_beats.append(now)
-    _hf_w = dict(gl.wifi)
+    _hf_w = dict(gl._wf.wifi)
     try:
-        gl.wifi.update(state="connected", home=False, ssid="phone")
+        gl._wf.wifi.update(state="connected", home=False, ssid="phone")
         gl.st.update(valid=True, date="2026-10-18", time="10:00:00", alt=None,
                      hdop=None, fixtype=3)
         gl._still_active(_clock[0], (47.50005, 19.0))
@@ -933,8 +933,8 @@ try:
         _hf_later = len(_hf_beats)
     finally:
         gl._still_heartbeat = _hf_hb
-        gl.wifi.clear()
-        gl.wifi.update(_hf_w)
+        gl._wf.wifi.clear()
+        gl._wf.wifi.update(_hf_w)
         gl.log_reset()
     check("HOME-FLIP: a home stay turned away by a hotspot writes no anchor at once; the "
           "first comes after STILL_BACK",
@@ -1264,7 +1264,7 @@ try:
     sv_reset(home=True)
     sv_drift(150)
     check("STAY: setup - home stay", sv_active() and gl.log["still"]["home"])
-    gl.wifi.update(state="offline", home=False)
+    gl._wf.wifi.update(state="offline", home=False)
     sv_drift(11 * 60)
     beats = [l for l in sv_lines() if l.split(",")[2] == ""]
     check("STAY: home WiFi lost while staying -> heartbeats, still a stay",
@@ -1535,12 +1535,12 @@ try:
         # stamped home all the while
         sv_reset(home=True)
         sv_drift(150)
-        gl.wifi.update(state="sleep", sleep_home=True, wake=False)
+        gl._wf.wifi.update(state="sleep", sleep_home=True, wake=False)
         n0 = len(sv_lines())
         for _ in range(3600 + 60):
             hb_fix(0, 0, nofix=True)
-        asleep = (len(sv_lines()) - n0, gl.wifi.get("wake"))
-        gl.wifi.update(state="connected", home=True, sleep_home=False)
+        asleep = (len(sv_lines()) - n0, gl._wf.wifi.get("wake"))
+        gl._wf.wifi.update(state="connected", home=True, sleep_home=False)
         for _ in range(3):
             hb_fix(0, 0, nofix=True)
         woke = len([l for l in sv_lines()[n0:] if l.split(",")[2] == ""])
@@ -1553,11 +1553,11 @@ try:
         sl_ = gl.log["still"]
         sl_["hb_at"] = gl._stamp() - (gl.HOME_HEARTBEAT // 1000 - 40)
         t_walk = rv_sec[0]
-        gl.wifi.update(state="sleep", sleep_home=True)
+        gl._wf.wifi.update(state="sleep", sleep_home=True)
         for j in range(300):
             hb_fix(j * 1.4, 0, speed=5.0)
             if j == 60:                  # (a round up mid-walk)
-                gl.wifi.update(state="connected", home=True)
+                gl._wf.wifi.update(state="connected", home=True)
         t0_ = calendar.timegm((2026, 10, 18, 8, 0, 0, 0, 0, 0))
         late = [l for l in sv_lines() if l.split(",")[2] == ""
                 and hb_secs(l) - t0_ >= t_walk]
@@ -1576,7 +1576,7 @@ try:
         try:
             for v_ in ("3600", "0", "5", "x", "90000", ""):
                 gl.HOME_HEARTBEAT = 7000
-                getattr(gl, "_home_heartbeat_env", lambda e: None)(
+                getattr(gl._wf, "_home_heartbeat_env", lambda e: None)(
                     {"HOME_HEARTBEAT": v_})
                 hh_env.append(gl.HOME_HEARTBEAT)
         finally:
@@ -1664,12 +1664,12 @@ try:
         held_away = len(gl.log["batch"])
         for k_ in range((gl.HOLD_RELEASE + 2 * gl.FLUSH) // 1000):
             if k_ == 400:
-                gl.wifi.update(state="connected", home=True)
+                gl._wf.wifi.update(state="connected", home=True)
             hb_fix(0, 0, nofix=True)
         away_lines = len([l for l in sv_lines() if l.split(",")[2] != ""])
     finally:
         gl._say = _hh_say3
-        gl.wifi.update(state="offline", home=False)
+        gl._wf.wifi.update(state="offline", home=False)
     check("HOLD-HOME-2: after the drop the first fix back is kept (one diag "
           "line); a way in from 140 m is kept beyond STILL_NEAR; lines held "
           "away are written when home comes up meanwhile",
@@ -1688,7 +1688,7 @@ try:
         sv_reset()
         sv_drift(150)
         w = gl.network.WLAN(gl.network.STA_IF)
-        gl.wifi.update(wlan=w, state="not found",
+        gl._wf.wifi.update(wlan=w, state="not found",
                        nets=[{"ssid": "phone", "pw": "x", "home": False}])
         WLAN.scan_aps = aps
         return gl.log["still"]["active"]
@@ -1696,7 +1696,7 @@ try:
     def ka_run(secs):
         for _ in range(secs):
             hb_fix(0, 0, nofix=True)
-            gl.keepalive_tick(_clock[0])
+            gl._wf.keepalive_tick(_clock[0])
 
     def ka_beats():
         return len([l for l in sv_lines() if l.split(",")[2] == ""])
@@ -1734,7 +1734,7 @@ try:
         no_aps = gl.log["still"]["active"]
     finally:
         WLAN.scan_aps = saved_aps
-        gl.wifi.update(wlan=None, state="offline", nets=[])
+        gl._wf.wifi.update(wlan=None, state="offline", nets=[])
     check("STAYWIFI: setup - away stays", ok_a and ok_b and ok_c)
     check("STAYWIFI: the stay's access points gone -> the stay ends, no fix",
           left)
@@ -1761,7 +1761,7 @@ try:
             res.append((not gl.log["still"]["active"], sv_lines()[n0:]))
     finally:
         WLAN.scan_aps = saved_aps
-        gl.wifi.update(wlan=None, state="offline", nets=[])
+        gl._wf.wifi.update(wlan=None, state="offline", nets=[])
     check("STAYWIFI: left near the anchor: the stay ends, no drift written",
           res[0][0] and res[0][1] == [], repr(res[0]))
     check("STAYWIFI: left out past STILL_NEAR: the way out is written",
@@ -2020,7 +2020,7 @@ try:
         sv_fix(i * 1.4, 0, 5.0)
     for i in range(20):
         sv_fix(80.0, (i % 3) * 0.5, 1.0)
-    gl.wifi.update(state="offline", home=False)
+    gl._wf.wifi.update(state="offline", home=False)
     n1 = len(sv_lines())
     for i in range(60):
         sv_fix(80.0, (i % 3) * 0.5, 1.0)
@@ -2088,7 +2088,7 @@ try:
     # ARRIVE: entering a stay closes the arrival track on any network; the
     # anchor file rotates every STILL_FILE while connected
     sv_reset()
-    gl.wifi.update(state="connected", home=False)
+    gl._wf.wifi.update(state="connected", home=False)
     for i in range(300):                            # 5 min drive at 6 m/s
         sv_fix(-6.0 * (300 - i), 0, 22.0)
     arrival = gl.log["file"]
@@ -2117,7 +2117,7 @@ try:
     sv_drift(150, box=15.0, step=5.0)
     for _ in range(3600):
         hb_fix(0, 0, nofix=True)                    # an hour without a fix
-    gl.wifi.update(state="offline", home=False)
+    gl._wf.wifi.update(state="offline", home=False)
     for _ in range(10):
         hb_fix(0, 0, nofix=True)
     f = gl.log["file"]
@@ -2127,7 +2127,7 @@ try:
           f is not None and b and os.path.basename(f)[:15]
           == b[0].strip().split(",")[4].replace("T", "_")[:15],
           "file=%s line=%r" % (f, b[:1]))
-    gl.wifi.update(state="connected", home=True)
+    gl._wf.wifi.update(state="connected", home=True)
     for _ in range(5):
         hb_fix(0, 0, nofix=True)
     check("HBFILE: back on home WiFi the file closes without a fix",
@@ -2517,7 +2517,7 @@ try:
     # FIXGAP: a fix back after a long gap closes the track; what a stay
     # still being proven holds moves on, nothing of it is written
     sv_reset()
-    gl.wifi.update(state="offline")
+    gl._wf.wifi.update(state="offline")
     for i in range(20):
         sv_fix(i * 6.0, 0, 22.0)                    # a drive
     gl.flush()
@@ -2552,7 +2552,7 @@ try:
     # window, 185 m off) released it there. The old place's drift belongs
     # to the old track.
     sv_reset()
-    gl.wifi.update(state="offline")
+    gl._wf.wifi.update(state="offline")
     crnd = random.Random(5)
     for i in range(30):
         sv_fix(-300 + i * 10.0, 0, 20.0)            # arriving
@@ -2601,7 +2601,7 @@ try:
         if tick:
             gl.log_tick()
     sv_reset()
-    gl.wifi.update(state="offline")
+    gl._wf.wifi.update(state="offline")
     for i in range(200):
         fq_pub(-600.0 + i * 10.0, 0)              # until a window closes
         if i > 50 and gl.log["still"]["win_at"] is None:
@@ -2632,7 +2632,7 @@ try:
     # window kept the batch non-empty, so the new trip went into the old
     # file after a "-"; a loss over NEW_FILE_GAP is a new file
     sv_reset()
-    gl.wifi.update(state="offline")
+    gl._wf.wifi.update(state="offline")
     for i in range(20):
         sv_fix(i * 6.0, 0, 22.0)
     trip = gl.log["file"]
@@ -2674,12 +2674,12 @@ try:
     # SLEEP: the radio is on only until everything is uploaded, then off for
     # WIFI_SLEEP; a round that finds nothing also sleeps; a new stay wakes it
     def wl():
-        return gl.wifi["wlan"]
+        return gl._wf.wifi["wlan"]
 
     def both(seconds, east=0.0, box=10.0, speed=NOISE):
         for _ in range(seconds):
             sv_fix(east + rnd.uniform(-box, box), rnd.uniform(-box, box), speed)
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
 
     def beats_now():
         return len([l for l in sv_lines() if l.split(",")[2] == ""])
@@ -2689,35 +2689,35 @@ try:
     make_trk(os.path.join(rv_dir, "20261018_070000.trk"), 3)
     gl.up["left"] = 3
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("SLEEP: a track waiting for upload keeps the WiFi on",
-          gl.wifi["state"] == "connected" and wl().active())
+          gl._wf.wifi["state"] == "connected" and wl().active())
     _posts[:] = []
     _post_code[0] = 201
     pump()
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("SLEEP: once everything is uploaded the radio goes off",
-          len(_posts) == 1 and gl.wifi["state"] == "sleep"
-          and not wl().active() and gl.wifi["state"] != "connected",
-          "posts=%d state=%s" % (len(_posts), gl.wifi["state"]))
+          len(_posts) == 1 and gl._wf.wifi["state"] == "sleep"
+          and not wl().active() and gl._wf.wifi["state"] != "connected",
+          "posts=%d state=%s" % (len(_posts), gl._wf.wifi["state"]))
     n_conn = len(WLAN.connects)
     _clock[0] += gl.WIFI_SLEEP - 1000
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("SLEEP: nothing is tried for WIFI_SLEEP",
-          gl.wifi["state"] == "sleep" and len(WLAN.connects) == n_conn)
+          gl._wf.wifi["state"] == "sleep" and len(WLAN.connects) == n_conn)
     for _ in range(30):
         _clock[0] += gl.WIFI_IDLE
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("SLEEP: after the hour, with nothing to upload, it sleeps on",
-          gl.wifi["state"] == "sleep" and not wl().active()
+          gl._wf.wifi["state"] == "sleep" and not wl().active()
           and len(WLAN.connects) == n_conn)
     make_trk(os.path.join(rv_dir, "20261018_080000.trk"), 3)
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     drain_wifi()
     check("SLEEP: ... and searches once a track waits for upload",
-          gl.wifi["state"] == "connected" and wl().active()
+          gl._wf.wifi["state"] == "connected" and wl().active()
           and len(WLAN.connects) > n_conn)
     os.remove(os.path.join(rv_dir, "20261018_080000.trk"))
 
@@ -2729,42 +2729,42 @@ try:
         w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
         for _ in range(5):
             _clock[0] += gl.WIFI_IDLE
-            gl.wifi_tick()
-        web_home = gl.wifi["state"] == "connected" and wl().active()
+            gl._wf.wifi_tick()
+        web_home = gl._wf.wifi["state"] == "connected" and wl().active()
         sv_reset()
         w, calls, out = rv_start_wifi(rv_env, [("phone", -40)], ["phone"])
-        away_conn = (gl.wifi["state"] == "connected"
-                     and gl.wifi["ssid"] == "phone" and not gl.wifi["home"])
+        away_conn = (gl._wf.wifi["state"] == "connected"
+                     and gl._wf.wifi["ssid"] == "phone" and not gl._wf.wifi["home"])
         _clock[0] += gl.WIFI_IDLE
-        gl.wifi_tick()
-        web_away = gl.wifi["state"] if away_conn else "not connected"
+        gl._wf.wifi_tick()
+        web_away = gl._wf.wifi["state"] if away_conn else "not connected"
         n_conn = len(WLAN.connects)
         _clock[0] += gl.WIFI_SLEEP + gl.WIFI_IDLE
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         drain_wifi()
         web_hourly = len(WLAN.connects) > n_conn
         # WEB_AWAY=1: the page keeps the radio on on the other networks too
         gl.WEB_AWAY = True
         sv_reset()
         w, calls, out = rv_start_wifi(rv_env, [("phone", -40)], ["phone"])
-        aw_conn = (gl.wifi["state"] == "connected"
-                   and gl.wifi["ssid"] == "phone" and not gl.wifi["home"])
+        aw_conn = (gl._wf.wifi["state"] == "connected"
+                   and gl._wf.wifi["ssid"] == "phone" and not gl._wf.wifi["home"])
         for _ in range(5):
             _clock[0] += gl.WIFI_IDLE
-            gl.wifi_tick()
-        web_away_on = (gl.wifi["state"] if aw_conn else "not connected",
+            gl._wf.wifi_tick()
+        web_away_on = (gl._wf.wifi["state"] if aw_conn else "not connected",
                        wl().active())
         gl.WEB, gl.WEB_AWAY = False, True
         sv_reset()
         w, calls, out = rv_start_wifi(rv_env, [("phone", -40)], ["phone"])
         _clock[0] += gl.WIFI_IDLE
-        gl.wifi_tick()
-        away_no_web = gl.wifi["state"]
+        gl._wf.wifi_tick()
+        away_no_web = gl._wf.wifi["state"]
     finally:
         gl.WEB = False
         gl.WEB_AWAY = False
     check("WEB: at home, everything uploaded, the radio stays connected",
-          web_home, "state=%s" % gl.wifi["state"])
+          web_home, "state=%s" % gl._wf.wifi["state"])
     check("WEB: on a non-home network it still sleeps once uploaded",
           web_away == "sleep", web_away)
     check("WEB: after WIFI_SLEEP a round runs even with nothing to upload",
@@ -2854,7 +2854,7 @@ try:
         page_file = f.read()
     try:
         gl._web_close()
-        gl.wifi.update(state="connected", ip="192.168.1.60", ssid="<b>home",
+        gl._wf.wifi.update(state="connected", ip="192.168.1.60", ssid="<b>home",
                        rssi=-50, home=True)
         gl.log["points"] = 42
         gl.up["left"] = 7
@@ -2948,11 +2948,11 @@ try:
             jdd = json.loads(reqs[4].sent.partition(b"\r\n\r\n")[2])
         except ValueError:
             jdd = {}
-        gl.wifi["state"] = "sleep"
+        gl._wf.wifi["state"] = "sleep"
         gl.web_tick()
         closed_on_sleep = lst.closed and gl._web_sock is None
         gl.WEB = False
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi["state"] = "connected"
         n_made = len(FakeSocketMod.made)
         gl.web_tick()
         off_no_socket = len(FakeSocketMod.made) == n_made
@@ -2975,7 +2975,7 @@ try:
         gl.WEB_PAGE = saved_page
         gl.WEB = False
         gl.WEB_AWAY = False
-        gl.wifi["state"] = "sleep"
+        gl._wf.wifi["state"] = "sleep"
     check("WEB: listens on port 80, non-blocking, while connected", opened)
     check("WEB: GET / sends web.html from flash with its Content-Length",
           head.startswith(b"HTTP/1.0 200 OK") and b"text/html" in head
@@ -3053,7 +3053,7 @@ try:
     import inspect
     check("WEB: _loop serves the page; wifi_stop closes it",
           "web_tick" in inspect.getsource(gl._loop)
-          and "_web_close()" in inspect.getsource(gl.wifi_stop))
+          and "_web_close()" in inspect.getsource(gl._wf.wifi_stop))
 
     # WEB-DEADLINE: one wall-clock limit per request (a client that sends
     # or reads a byte at a time held the loop ~50 s: 2 s per recv/send);
@@ -3084,7 +3084,7 @@ try:
     gl.WEB = True
     gl.WEB_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "..", "web.html")
-    gl.wifi.update(state="connected", ip="192.168.1.60", home=True)
+    gl._wf.wifi.update(state="connected", ip="192.168.1.60", home=True)
     good = b"GET / HTTP/1.1\r\nHost: 192.168.1.60\r\n\r\n"
 
     def serve(c):
@@ -3120,7 +3120,7 @@ try:
         gl.socket = real_socket
         gl.WEB_PAGE = saved_page
         gl.WEB = False
-        gl.wifi["state"] = "sleep"
+        gl._wf.wifi["state"] = "sleep"
     check("WEB-DEADLINE: a client sending a byte a second is dropped at "
           "WEB_DEADLINE, unanswered",
           t_in <= gl.WEB_DEADLINE * 1000 and slow_in.sent == b""
@@ -3220,41 +3220,41 @@ try:
     _post_code[0] = 503
     pump()                                           # backoff 15 s: on
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("OFF: a short upload backoff keeps the radio on",
           len(_posts) == 1 and gl.up["state"] == "err 503"
-          and gl.wifi["state"] == "connected" and wl().active(),
-          "state=%s up=%s" % (gl.wifi["state"], gl.up["state"]))
+          and gl._wf.wifi["state"] == "connected" and wl().active(),
+          "state=%s up=%s" % (gl._wf.wifi["state"], gl.up["state"]))
     for _ in range(3):                               # 30 s, 60 s, 120 s
         _clock[0] = gl.up["next_at"]
         gl.upload_tick()
     wait = gl.up["next_at"] - _clock[0]
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("OFF: a backoff of WIFI_OFF_WAIT or more turns the radio off",
-          wait >= gl.WIFI_OFF_WAIT and gl.wifi["state"] == "sleep"
+          wait >= gl.WIFI_OFF_WAIT and gl._wf.wifi["state"] == "sleep"
           and not wl().active()
-          and gl.wifi["wake_at"] == gl.up["next_at"],
-          "wait=%s state=%s" % (wait, gl.wifi["state"]))
+          and gl._wf.wifi["wake_at"] == gl.up["next_at"],
+          "wait=%s state=%s" % (wait, gl._wf.wifi["state"]))
     n_conn = len(WLAN.connects)
-    _clock[0] = gl.wifi["wake_at"] - 2 * gl.WIFI_IDLE
-    gl.wifi_tick()
+    _clock[0] = gl._wf.wifi["wake_at"] - 2 * gl.WIFI_IDLE
+    gl._wf.wifi_tick()
     check("OFF: it stays off until the retry is due",
-          gl.wifi["state"] == "sleep" and len(WLAN.connects) == n_conn)
+          gl._wf.wifi["state"] == "sleep" and len(WLAN.connects) == n_conn)
     _post_code[0] = 201
-    _clock[0] = gl.wifi["wake_at"] + 1
-    gl.wifi_tick()
+    _clock[0] = gl._wf.wifi["wake_at"] + 1
+    gl._wf.wifi_tick()
     drain_wifi()
     gl.upload_tick()
     _clock[0] += gl.WIFI_IDLE
-    gl.wifi_tick()
+    gl._wf.wifi_tick()
     check("OFF: when the retry is due a round connects, uploads and sleeps",
           len(WLAN.connects) > n_conn and len(_posts) == 5
           and _posts[-1]["data"].count(b'"type":"Feature"') == 3
-          and gl.up["state"] == "ok" and gl.wifi["state"] == "sleep"
-          and gl.wifi["wake_at"] is None,
+          and gl.up["state"] == "ok" and gl._wf.wifi["state"] == "sleep"
+          and gl._wf.wifi["wake_at"] is None,
           "posts=%d up=%s state=%s" % (len(_posts), gl.up["state"],
-                                        gl.wifi["state"]))
+                                        gl._wf.wifi["state"]))
 
     # CPU: 80 MHz in the loop, CPU_MHZ_UPLOAD around a POST, back after
     sv_reset()
@@ -3401,22 +3401,22 @@ try:
     # network connects
     w, calls, out = rv_start_wifi(rv_env, [], [])
     check("SLEEP: no network and nothing to upload -> radio off",
-          gl.wifi["state"] == "sleep" and not wl().active(),
-          "state=%s" % gl.wifi["state"])
+          gl._wf.wifi["state"] == "sleep" and not wl().active(),
+          "state=%s" % gl._wf.wifi["state"])
     make_trk(os.path.join(rv_dir, "20261018_090000.trk"), 3)
     w, calls, out = rv_start_wifi(rv_env, [], [])
     n_conn = len(WLAN.connects)
     check("SLEEP: no network with a track waiting -> backoff, radio off",
-          gl.wifi["state"] == "not found" and not wl().active()
-          and gl.wifi["backoff"] == 2 * gl.WIFI_RETRY,
-          "state=%s backoff=%s" % (gl.wifi["state"], gl.wifi["backoff"]))
+          gl._wf.wifi["state"] == "not found" and not wl().active()
+          and gl._wf.wifi["backoff"] == 2 * gl.WIFI_RETRY,
+          "state=%s backoff=%s" % (gl._wf.wifi["state"], gl._wf.wifi["backoff"]))
     rounds, on_between = [], 0
     for _ in range(40 * 60 // 5):                  # 40 minutes
         _clock[0] += 5000
-        before = gl.wifi.get("rounds")   # (a good scan listing none of
-        gl.wifi_tick()                   # them tries none: no connect)
+        before = gl._wf.wifi.get("rounds")   # (a good scan listing none of
+        gl._wf.wifi_tick()                   # them tries none: no connect)
         drain_wifi()
-        if gl.wifi.get("rounds") != before:
+        if gl._wf.wifi.get("rounds") != before:
             rounds.append(_clock[0])
         on_between += bool(wl().active())
     check("SLEEP: ... the radio is off between the rounds",
@@ -3428,12 +3428,12 @@ try:
     WLAN.scan_aps, WLAN.ok = [("home", -40)], {"home"}
     for _ in range(gl.WIFI_BACKOFF_MAX // 5000 + 2):
         _clock[0] += 5000
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         drain_wifi()
-        if gl.wifi["state"] == "connected":
+        if gl._wf.wifi["state"] == "connected":
             break
     check("SLEEP: ... until a network connects",
-          gl.wifi["state"] == "connected")
+          gl._wf.wifi["state"] == "connected")
     os.remove(os.path.join(rv_dir, "20261018_090000.trk"))
 
     # a stay at home while the radio sleeps: still a home stay, no anchor
@@ -3441,52 +3441,52 @@ try:
     w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
     both(15)
     check("SLEEP: the drift held for a stay being proven keeps the WiFi on",
-          gl.wifi["state"] == "connected")
+          gl._wf.wifi["state"] == "connected")
     both(150)
     check("SLEEP: a home stay, all uploaded -> asleep as home",
           sv_active() and gl.log["still"]["home"]
-          and gl.wifi["state"] == "sleep" and gl.wifi["sleep_home"]
-          and gl.at_home(), "state=%s sleep_home=%s" % (
-              gl.wifi["state"], gl.wifi["sleep_home"]))
+          and gl._wf.wifi["state"] == "sleep" and gl._wf.wifi["sleep_home"]
+          and gl._wf.at_home(), "state=%s sleep_home=%s" % (
+              gl._wf.wifi["state"], gl._wf.wifi["sleep_home"]))
     sv_reset()
     w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
-    gl._wifi_off(wl(), "sleep")                 # asleep before any stay
+    gl._wf._wifi_off(wl(), "sleep")                 # asleep before any stay
     check("SLEEP: setup - asleep, no stay yet: not home",
-          gl.wifi["state"] == "sleep" and not gl.at_home())
+          gl._wf.wifi["state"] == "sleep" and not gl._wf.at_home())
     n_conn = len(WLAN.connects)
     both(150)
     check("SLEEP: a new stay wakes the WiFi, finds home, sleeps as home",
           sv_active() and gl.log["still"]["home"]
-          and len(WLAN.connects) > n_conn and gl.wifi["state"] == "sleep"
-          and gl.wifi["sleep_home"] and gl.at_home(),
+          and len(WLAN.connects) > n_conn and gl._wf.wifi["state"] == "sleep"
+          and gl._wf.wifi["sleep_home"] and gl._wf.at_home(),
           "state=%s home=%s sleep_home=%s" % (
-              gl.wifi["state"], gl.log["still"]["home"],
-              gl.wifi["sleep_home"]))
+              gl._wf.wifi["state"], gl.log["still"]["home"],
+              gl._wf.wifi["sleep_home"]))
     both(30 * 60)
     check("SLEEP: 30 min at home asleep writes no anchor point",
-          beats_now() == 0 and gl.wifi["state"] == "sleep",
+          beats_now() == 0 and gl._wf.wifi["state"] == "sleep",
           "beats=%d" % beats_now())
     WLAN.scan_aps = [("home", -90)]                 # home AP out of range
     for i in range(1, 41):
         sv_fix(i * 5.5, 0, 20.0)
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("SLEEP: leaving ends the home stay while asleep",
-          not sv_active() and not gl.at_home())
+          not sv_active() and not gl._wf.at_home())
     # somewhere else, no network there: the first anchor waits for the round
     WLAN.scan_aps, WLAN.ok = [], set()
-    gl.wifi["last_check"] = gl._stamp()           # (the hour is not over yet)
+    gl._wf.wifi["last_check"] = gl._stamp()           # (the hour is not over yet)
     n_conn = len(WLAN.connects)
     entered = None
     for k in range(400):
         sv_fix(600 + rnd.uniform(-10, 10), rnd.uniform(-10, 10))
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         if entered is None and sv_active():
             entered = k
         if entered is not None and k == entered + 30:
             early = beats_now()
     check("SLEEP: a new stay away wakes the WiFi (nothing found)",
           entered is not None and len(WLAN.connects) > n_conn
-          and gl.wifi["state"] == "not found" and not gl.log["still"]["home"])
+          and gl._wf.wifi["state"] == "not found" and not gl.log["still"]["home"])
     check("SLEEP: ... and its first anchor point waits for the round",
           entered is not None and early == 0 and beats_now() >= 1,
           "early=%s beats=%d" % (early if entered is not None else None,
@@ -3497,14 +3497,14 @@ try:
     def jump_away(n, start=160.0, step=3.0):
         for i in range(n):
             sv_fix(start + i * step, 0)
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
 
     sv_reset()
     w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
     both(150)
     check("VETO: setup - home stay, radio asleep",
           sv_active() and gl.log["still"]["home"]
-          and gl.wifi["state"] == "sleep")
+          and gl._wf.wifi["state"] == "sleep")
     n_before = len(sv_lines())
     jump_away(12)
     both(30)
@@ -3518,7 +3518,7 @@ try:
     _clock[0] += gl.STILL_HOME_HOLD
     for i in range(1, 41):
         sv_fix(i * 5.5, 0, 20.0)
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("VETO: with home out of range (-88 dBm) the departure goes",
           not sv_active() and len(sv_lines()) > n_before)
     sv_reset()
@@ -3534,7 +3534,7 @@ try:
     sv_reset()
     gl.log["still"]["home"] = True
     check("VETO: no WLAN (tests, no .env) -> no veto",
-          gl.home_in_range() is None)
+          gl._wf.home_in_range() is None)
     # connected home with an unreadable RSSI: a scan decides, not a veto
     sv_reset()
     w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
@@ -3547,13 +3547,13 @@ try:
     WLAN.status = no_rssi
     try:
         WLAN.scan_aps = [("home", -90)]
-        weak = gl.home_in_range()
+        weak = gl._wf.home_in_range()
         WLAN.scan_aps = [("home", -40)]
-        strong = gl.home_in_range()
+        strong = gl._wf.home_in_range()
     finally:
         WLAN.status = real_status
     check("VETO: unknown RSSI while connected -> a scan decides",
-          gl.wifi["state"] == "connected" and weak is False and strong is True,
+          gl._wf.wifi["state"] == "connected" and weak is False and strong is True,
           "weak=%s strong=%s" % (weak, strong))
 
     # PB_KEEPALIVE: with the radio asleep, one scan every PB_KEEPALIVE ms keeps a
@@ -3578,32 +3578,32 @@ try:
         w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
         for _ in range(3):
             _clock[0] += gl.PB_KEEPALIVE
-            gl.keepalive_tick(_clock[0])
+            gl._wf.keepalive_tick(_clock[0])
         check("PB_KEEPALIVE: no keep-alive pulse while connected",
-              gl.wifi["state"] == "connected" and gl.wifi["pb_scans"] == 0)
-        gl._wifi_off(wl(), "sleep")
+              gl._wf.wifi["state"] == "connected" and gl._wf.wifi["pb_scans"] == 0)
+        gl._wf._wifi_off(wl(), "sleep")
         n0 = scans[0]
         for _ in range(4):
             _clock[0] += gl.PB_KEEPALIVE // 2
-            gl.keepalive_tick(_clock[0])
+            gl._wf.keepalive_tick(_clock[0])
         check("PB_KEEPALIVE scan: one scan per PB_KEEPALIVE, radio off after",
-              scans[0] - n0 == 2 and gl.wifi["pb_scans"] == 2
-              and not wl().active() and gl.wifi["state"] == "sleep",
+              scans[0] - n0 == 2 and gl._wf.wifi["pb_scans"] == 2
+              and not wl().active() and gl._wf.wifi["state"] == "sleep",
               "scans=%d" % (scans[0] - n0))
         saved = gl.PB_KEEPALIVE
         try:
-            gl._keepalive_env({"KEEPALIVE": "0"})
+            gl._wf._keepalive_env({"KEEPALIVE": "0"})
             off = gl.PB_KEEPALIVE
-            gl._keepalive_env({"KEEPALIVE": "30  # seconds"})
+            gl._wf._keepalive_env({"KEEPALIVE": "30  # seconds"})
             thirty = gl.PB_KEEPALIVE
-            gl._keepalive_env({"KEEPALIVE": "2"})
+            gl._wf._keepalive_env({"KEEPALIVE": "2"})
             kept = gl.PB_KEEPALIVE
-            gl._keepalive_env({"KEEPALIVE": "x"})
+            gl._wf._keepalive_env({"KEEPALIVE": "x"})
             kept2 = gl.PB_KEEPALIVE
             gl.PB_KEEPALIVE = 0
             n0 = scans[0]
             _clock[0] += 10 * saved
-            gl.keepalive_tick(_clock[0])
+            gl._wf.keepalive_tick(_clock[0])
             none = scans[0] - n0
         finally:
             gl.PB_KEEPALIVE = saved
@@ -3620,18 +3620,18 @@ try:
         def pulses(left, ka, secs):
             gl._bat._vb_left[0] = left
             gl.PB_KEEPALIVE = ka
-            gl.wifi["pb_at"] = _clock[0]
+            gl._wf.wifi["pb_at"] = _clock[0]
             n0 = scans[0]
             for _ in range(secs // 5):
                 _clock[0] += 5000
-                gl.keepalive_tick(_clock[0])
+                gl._wf.keepalive_tick(_clock[0])
             return scans[0] - n0
         try:
             bat = pulses(3600, saved, 180)
             usb = pulses(None, saved, 60)
             bat_off = pulses(3600, 0, 180)
             bat_long = pulses(3600, 120000, 240)
-            radio = gl.wifi["state"] == "sleep" and not wl().active()
+            radio = gl._wf.wifi["state"] == "sleep" and not wl().active()
         finally:
             gl._bat._vb_left[0] = saved_left
             gl.PB_KEEPALIVE = saved
@@ -3675,21 +3675,21 @@ try:
         try:
             reset_wlan()
             WLAN.ok = {raw}
-            gl.wifi_reset()
-            gl.wifi["nets"] = nets
-            gl.wifi["wlan"] = wa = WLAN(0)
+            gl._wf.wifi_reset()
+            gl._wf.wifi["nets"] = nets
+            gl._wf.wifi["wlan"] = wa = WLAN(0)
             wa.active(True)
-            gl._wifi_begin_round(wa)
+            gl._wf._wifi_begin_round(wa)
             for _ in range(10):
                 _clock[0] += 500
-                gl.wifi_tick()
-            got = (gl.wifi["state"], [c[:2] for c in WLAN.connects[:1]],
+                gl._wf.wifi_tick()
+            got = (gl._wf.wifi["state"], [c[:2] for c in WLAN.connects[:1]],
                    dict(gl._web_rows())["wifi"])
         except Exception as e:
             crash = e
         finally:
             WLAN.scan = real_scan
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
     check("WR-11: a non-UTF-8 .env neither raises nor loses the network",
           ok_env and got is not None and got[0] == "connected"
           and got[1] == [(raw, b"jelsz\xf3")]

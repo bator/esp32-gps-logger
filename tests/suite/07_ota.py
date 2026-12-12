@@ -448,7 +448,7 @@ saved_mm = gl.MIN_MOVE
 got = []
 for v in ("2.5", "0", "7 # meters", "60", "-1", "x", None):
     gl.MIN_MOVE = 1
-    gl._min_move_env({"MIN_MOVE": v} if v is not None else {})
+    gl._wf._min_move_env({"MIN_MOVE": v} if v is not None else {})
     got.append(gl.MIN_MOVE)
 gl.MIN_MOVE = saved_mm
 check("MINMOVE-ENV: 0-50 m read (decimals, comment); invalid keeps 1",
@@ -577,7 +577,7 @@ check("UART-PINS: UART1 tx=34 rx=33 at 115200, rxbuf 8 KB",
 # --- review fixes (REV-n: the n-th finding of the 2026-11-01 review) ------
 
 _rev_dir = tempfile.mkdtemp()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.LOG_DIR = _rev_dir
 gl.log_reset()
 gl.up_reset()
@@ -608,16 +608,16 @@ class _LostW(object):
         return False
 r2 = []
 for active in (True, False):
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.log_reset()
-    gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+    gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                         "hidden": False, "bssid": None, "ip": None}]
-    gl.wifi.update(wlan=_LostW(), state="connected", ssid="home", home=True,
+    gl._wf.wifi.update(wlan=_LostW(), state="connected", ssid="home", home=True,
                    last_check=gl._stamp())
     gl.log["still"]["active"] = active
-    gl.wifi_tick()
-    r2.append((gl.wifi["state"], bool(gl.at_home())))
-gl.wifi_reset()
+    gl._wf.wifi_tick()
+    r2.append((gl._wf.wifi["state"], bool(gl._wf.at_home())))
+gl._wf.wifi_reset()
 gl.log_reset()
 check("REV-2: link lost at home: a home stay stays at home, no stay is not",
       r2 == [("lost", True), ("lost", False)], repr(r2))
@@ -962,7 +962,7 @@ gl.LOG_DIR = _fq_dir
 gl._rcv.reset()
 gl.log_reset()
 gl.up_reset()
-gl.wifi.update(state="offline")
+gl._wf.wifi.update(state="offline")
 settled()
 _fq_s = [0]
 
@@ -1122,21 +1122,21 @@ class _ScanW(object):
         return []
     def active(self, x=None):
         return True
-gl.wifi_reset()
-gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+gl._wf.wifi_reset()
+gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                     "hidden": False, "bssid": None, "ip": None}]
 r6 = []
 for how in ("mem", "empty"):
     try:
-        r6.append(gl._scan_known(_ScanW(how)))
+        r6.append(gl._wf._scan_known(_ScanW(how)))
     except MemoryError:
         r6.append("raised")
 try:
-    gl._pb_pulse_radio(_ScanW("mem"))
+    gl._wf._pb_pulse_radio(_ScanW("mem"))
     r6.append("pulse ok")
 except MemoryError:
     r6.append("pulse raised")
-gl.wifi_reset()
+gl._wf.wifi_reset()
 check("REV-6/7: scan MemoryError and an empty scan read as a failed scan",
       r6 == [None, None, "pulse ok"], repr(r6))
 
@@ -1261,16 +1261,16 @@ check("REV-13: a restart during the setup keeps the storm wait",
 
 # REV-14: an interface that failed to come up at boot is made again after
 # the backoff (it stayed down for good)
-gl.wifi_reset()
-gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+gl._wf.wifi_reset()
+gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                     "hidden": False, "bssid": None, "ip": None}]
-gl.wifi.update(state="error", wlan=None, last_check=gl._stamp())
-gl.wifi_tick()
-early14 = gl.wifi["wlan"]
-_clock[0] += gl.wifi["backoff"] + 1000
-gl.wifi_tick()
-made14 = gl.wifi["wlan"] is not None
-gl.wifi_reset()
+gl._wf.wifi.update(state="error", wlan=None, last_check=gl._stamp())
+gl._wf.wifi_tick()
+early14 = gl._wf.wifi["wlan"]
+_clock[0] += gl._wf.wifi["backoff"] + 1000
+gl._wf.wifi_tick()
+made14 = gl._wf.wifi["wlan"] is not None
+gl._wf.wifi_reset()
 check("REV-14: WLAN made again after the backoff, not before",
       early14 is None and made14, repr((early14, made14)))
 
@@ -1315,24 +1315,24 @@ class _BackW(object):
 _wd_saved = gl.DIAG
 gl.DIAG = 60000
 diag_clear()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.log_reset()
-gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                     "hidden": False, "bssid": None, "ip": None}]
-gl.wifi.update(wlan=_GoneW(), state="connected", ssid="home", home=True,
+gl._wf.wifi.update(wlan=_GoneW(), state="connected", ssid="home", home=True,
                rssi=-61, last_check=gl._stamp())
-gl.wifi_tick()
-gl._mark_failed("home", "status 202 after 7000 ms")
+gl._wf.wifi_tick()
+gl._wf._mark_failed("home", "status 202 after 7000 ms")
 _clock[0] += 1000
-gl._mark_failed("home", "status 202 after 7000 ms")
+gl._wf._mark_failed("home", "status 202 after 7000 ms")
 _clock[0] += gl.WIFI_DIAG_GAP
-gl._mark_failed("home", "status 201 after 300 ms")
+gl._wf._mark_failed("home", "status 201 after 300 ms")
 _clock[0] += 125000
-gl._wifi_got_ip(_BackW())
+gl._wf._wifi_got_ip(_BackW())
 wd = [l for l in diag_lines() if l.startswith("wifi ")]
 gl.DIAG = _wd_saved
 diag_clear()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 check("WIFI-DIAG: lost (ssid, rssi), fails rate-limited with the count, "
       "back (after, tries, rssi) in the diag log",
       wd == ["wifi lost home rssi -61",
@@ -1571,8 +1571,8 @@ try:
         with open(gl.OTA_PENDING, "w") as f:
             f.write("200 abc0200\n" + page_p)
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "connected" if wifi_ok else "not found"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "connected" if wifi_ok else "not found"
         gl.ota_tick(_clock[0])
         early = list(_ota_log)
         _clock[0] += gl.OTA_VALID_AFTER + 1000
@@ -1841,8 +1841,8 @@ try:
         gl.os.rename = _rename
         try:
             gl.ota_boot()
-            gl.wifi_reset()
-            gl.wifi["state"] = "connected"
+            gl._wf.wifi_reset()
+            gl._wf.wifi["state"] = "connected"
             gl.ota_tick(_clock[0])
             _clock[0] += gl.OTA_VALID_AFTER + 1000
             gl.ota_tick(_clock[0])
@@ -1894,8 +1894,8 @@ try:
         try:
             gl.ota_boot()
             if mode != "rollback":
-                gl.wifi_reset()
-                gl.wifi["state"] = "connected"
+                gl._wf.wifi_reset()
+                gl._wf.wifi["state"] = "connected"
                 gl.ota_tick(_clock[0])
                 _clock[0] += gl.OTA_VALID_AFTER + 1000
                 gl.ota_tick(_clock[0])
@@ -2222,8 +2222,8 @@ try:
         gl.ota.update(state="idle", pend=None, failed=None, at=None)
         del _ota_log[:]
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "not found"
         gl.ota_tick(_clock[0])
         _clock[0] += gl.OTA_HEALTH + 1000
         gl.ota_tick(_clock[0])
@@ -2238,7 +2238,7 @@ try:
         _clock[0] += gl.OTA_FIRST
         gl._ota_check()
         nw.append(r + (gl.ota["state"], list(_ota_log)))
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     check("OTA-NOWIFI: no WiFi in OTA_HEALTH resets; the build waits "
           "OTA_RETRY and is held (not bad) after OTA_TRIES_MAX such "
           "rollbacks",
@@ -2275,8 +2275,8 @@ try:
                 gl.OTA_URL = None
             try:
                 gl.ota_boot()
-                gl.wifi_reset()
-                gl.wifi["state"] = "connected"
+                gl._wf.wifi_reset()
+                gl._wf.wifi["state"] = "connected"
                 gl.ota_tick(_clock[0])
                 _clock[0] += gl.OTA_VALID_AFTER + 1000
                 gl.ota_tick(_clock[0])
@@ -2294,7 +2294,7 @@ try:
                        os.path.exists(gl.OTA_PENDING), len(gets)))
     finally:
         gl.HTTP_GET = _ota_get
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
     check("OTA-PROBE: valid after OTA_VALID_AFTER with WiFi and a manifest "
           "read; none read in OTA_HEALTH resets (a try, not bad); read "
           "every OTA_PROBE; no OTA_URL rolls back (no manifest, 'no OTA_URL')",
@@ -2317,26 +2317,26 @@ try:
         f.write("200 abc0200\n")
     _files.clear()
     gl.ota_boot()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     w_ = gl.network.WLAN(gl.network.STA_IF)
     gl.log_reset()
     saved_ld = gl.LOG_DIR
     gl.LOG_DIR = _ota_dir
     _resets_before = len(_ota_log)
     try:
-        gl._wifi_round_failed(w_)
-        aw_round = gl.wifi["state"]
+        gl._wf._wifi_round_failed(w_)
+        aw_round = gl._wf.wifi["state"]
         gl.up["enomem"] = gl.TLS_REBOOT_N
-        gl.wifi["home"] = True
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi["home"] = True
+        gl._wf.wifi["state"] = "connected"
         aw_tls = gl._tls_reboot()
         aw_low = gl._low_reboot("mem %d B", 4000, gl.LOWIDF_WAIT + 1000)
         aw_reset = list(_ota_log[_resets_before:])
     finally:
         gl.LOG_DIR = saved_ld
         gl.up["enomem"] = 0
-        gl.wifi["home"] = False
-        gl.wifi_reset()
+        gl._wf.wifi["home"] = False
+        gl._wf.wifi_reset()
     check("OTA-AWAKE: while a new firmware waits to read the manifest a "
           "failed round searches on (no sleep), and no TLS or low-memory "
           "reboot aborts it",
@@ -2443,10 +2443,10 @@ try:
     saved_check = gl._ota_check
     gl._ota_check = lambda: calls.append(_clock[0])
     try:
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.log_reset()
         gl.up_reset()
-        gl.wifi.update(state="connected", home=True)
+        gl._wf.wifi.update(state="connected", home=True)
         _ot0 = _clock[0]
         gl.ota["boot_at"] = gl._stamp()
         _ota_at(_ot0 + gl.OTA_FIRST - 1000)
@@ -2454,10 +2454,10 @@ try:
         _ota_at(_ot0 + gl.OTA_FIRST)
         _ota_at(_ot0 + gl.OTA_FIRST + 60000)
         n_first = len(calls)
-        gl.wifi["home"] = False
+        gl._wf.wifi["home"] = False
         _ota_at(_ot0 + gl.OTA_FIRST + gl.OTA_CHECK)
         n_away = len(calls)
-        gl.wifi["home"] = True
+        gl._wf.wifi["home"] = True
         gl.up_reset()
         gl.up["left"] = 30               # points waiting in a file
         _ota_at(_ot0 + gl.OTA_FIRST + gl.OTA_CHECK)
@@ -2469,7 +2469,7 @@ try:
         gl.log["batch"][:] = []
     finally:
         gl._ota_check = saved_check
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.log_reset()
     check("OTA-TICK: first check OTA_FIRST after boot, then OTA_CHECK; not "
           "away from home, not with points waiting in files (RAM is fine)",
@@ -2844,12 +2844,12 @@ try:
             if case == "ok":             # the new firmware becomes valid
                 gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
                 gl.ota_boot()
-                gl.wifi_reset()
-                gl.wifi["state"] = "connected"
+                gl._wf.wifi_reset()
+                gl._wf.wifi["state"] = "connected"
                 gl.ota_tick(_clock[0])
                 _clock[0] += gl.OTA_VALID_AFTER + 1000
                 gl.ota_tick(_clock[0])
-                gl.wifi_reset()
+                gl._wf.wifi_reset()
                 r += [gl.ota["state"], os.path.exists(mpy),
                       os.path.exists(mpy + ".ota-old")]
             out.append(r)
@@ -2977,8 +2977,8 @@ try:
         gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
         _pend()
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "not found"
         real_rm = gl._rm
 
         def _rm_cut(p):
@@ -3001,7 +3001,7 @@ try:
         gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
         _pend()
         gl.ota_boot()
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi["state"] = "not found"
         flushed = []
         real_flush = gl.flush
         gl.flush = lambda *x, **k: flushed.append(len(_ota_log))
@@ -3010,7 +3010,7 @@ try:
             gl.ota_tick(_clock[0])
         finally:
             gl.flush = real_flush
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
         return a, flushed, list(_ota_log)
     od = _guarded(_t_order)
     check("OTA-HEALTH-ORDER: a power cut in the health timeout counts one "
@@ -3025,8 +3025,8 @@ try:
         gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
         _pend()
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "not found"
         real_try = gl._ota_try
         gl._ota_try = lambda b: (_ for _ in ()).throw(MemoryError())
         _clock[0] += gl.OTA_HEALTH + 1000
@@ -3037,7 +3037,7 @@ try:
             r = "raised"
         finally:
             gl._ota_try = real_try
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
         return r, list(_ota_log)
     hr = _guarded(_t_hreset)
     check("OTA-HEALTH-RESET: the health timeout resets even when a step "
@@ -3063,8 +3063,8 @@ try:
         gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
         _reset_cause[0] = 2
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "connected"
         real_promote = gl._ota_promote
 
         def _cut(paths):
@@ -3083,11 +3083,11 @@ try:
         del _ota_log[:]
         _reset_cause[0] = 1              # the same image, after the cut
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "not found"   # (away from home)
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "not found"   # (away from home)
         _clock[0] += gl.OTA_HEALTH + 1000
         gl.ota_tick(_clock[0])
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         return (cut, gl.ota["state"], gl.ota["pend"], list(_ota_log),
                 os.path.exists(gl.OTA_PENDING), gl._ota_mark_get(),
                 dev_file(_ota_dir, "web.html.gz"), gl._ota_tries())
@@ -3117,11 +3117,11 @@ try:
         gl.FW_BUILD, gl.FW_COMMIT = 200, "abc0200"
         _reset_cause[0] = 2
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "not found"
         gl.ota_tick(_clock[0])
         out += [gl.ota["state"], gl.ota["pend"], list(_ota_log)]
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         return out
     sm = _guarded(_t_stale)
     check("OTA-STALE-MARK: a left-over 'valid' mark is dropped at a boot without a note and "
@@ -3140,18 +3140,18 @@ try:
         _reset_cause[0] = 2
         gl.ota_boot()
         del _ota_log[:]
-        gl.wifi_reset()
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "connected"
         gl._ota_health(_clock[0])        # seen, the manifest read
         probed = gl.ota.get("probed")
-        gl.wifi["state"] = "lost"
+        gl._wf.wifi["state"] = "lost"
         _clock[0] += gl.OTA_VALID_AFTER + 1000
         gl._ota_health(_clock[0])
         lost = (gl.ota["pend"], list(_ota_log))
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi["state"] = "connected"
         gl._ota_health(_clock[0])
         back = (gl.ota["pend"], list(_ota_log))
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         return probed, lost, back
     vl = _guarded(_t_link)
     check("OTA-VALID-LINK: not confirmed at OTA_VALID_AFTER while the WiFi is lost; "
@@ -3185,8 +3185,8 @@ try:
             gl.ota_boot()
             gl.esp32 = _E
             try:
-                gl.wifi_reset()
-                gl.wifi["state"] = "connected"
+                gl._wf.wifi_reset()
+                gl._wf.wifi["state"] = "connected"
                 gl.ota_tick(_clock[0])
                 _clock[0] += gl.OTA_VALID_AFTER + 1000
                 gl.ota_tick(_clock[0])
@@ -3202,7 +3202,7 @@ try:
                     gl.ota_tick(_clock[0])
             finally:
                 gl.esp32 = _FakeEsp32
-                gl.wifi_reset()
+                gl._wf.wifi_reset()
             out.append((first, gl.ota["state"], list(_ota_log),
                         len([l for l in diag_lines() if "not confirmed" in l]),
                         gl._ota_tries(),
@@ -3227,8 +3227,8 @@ try:
         _pend()
         _serve(_manifest(200, key=b"wrong"))
         gl.ota_boot()
-        gl.wifi_reset()
-        gl.wifi["state"] = "connected"
+        gl._wf.wifi_reset()
+        gl._wf.wifi["state"] = "connected"
         try:
             for i in range((gl.OTA_HEALTH + gl.OTA_VALID_AFTER) // 5000 + 2):
                 if gl.ota["pend"] is None:
@@ -3236,7 +3236,7 @@ try:
                 gl.ota_tick(_clock[0])
                 _clock[0] += 5000
         finally:
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
         return list(_ota_log), gl.ota.get("probe_err")
     pb = _guarded(_t_probe)
     check("OTA-PROBE-HMAC: a manifest whose HMAC does not check does not make "
@@ -3329,10 +3329,10 @@ try:
         gl._ota_check = lambda: calls.append(1)
         h = 3600000
         try:
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
             gl.log_reset()
             gl.up_reset()
-            gl.wifi.update(state="connected", home=True)
+            gl._wf.wifi.update(state="connected", home=True)
             gl.up["state"] = "err payload"
             gl.up["left"] = 5
             t0 = _clock[0]
@@ -3346,12 +3346,12 @@ try:
             n.append(len(calls))
             _ota_at(t0 + 50 * h)
             n.append(len(calls))
-            gl.wifi["home"] = False          # away: never
+            gl._wf.wifi["home"] = False          # away: never
             _ota_at(t0 + 51 * h)
             n.append(len(calls))
         finally:
             gl._ota_check = saved_check
-            gl.wifi_reset()
+            gl._wf.wifi_reset()
             gl.log_reset()
             gl.up_reset()
         return n, gl.OTA_STUCK, [ln for ln in diag_lines() if "stuck" in ln]

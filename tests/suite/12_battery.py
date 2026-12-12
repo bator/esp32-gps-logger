@@ -698,7 +698,7 @@ shutil.rmtree(_rv_td, ignore_errors=True)
 # and VBAT_CUTOFF=0 never sleep. .env VBAT_CUTOFF: 0 or VBAT_CUT_RANGE.
 _vc_ok = (all(hasattr(gl._bat, n_) for n_ in ("_vbat_boot", "_vbat_env"))
           and hasattr(gl, "VBAT_CUTOFF"))
-_vc_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, getattr(gl, "VBAT_CUTOFF", None),
+_vc_saved = (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.Pin, getattr(gl, "VBAT_CUTOFF", None),
              gl.ENV_FILE, gl._wdt, _reset_cause[0], gl.DIAG, gl.flush)
 _vc_m = sys.modules["machine"]
 _vc_ev = []                              # what happened, in order
@@ -775,7 +775,7 @@ if _vc_ok:
     try:
         gl._diag_write = lambda ln: _vc_ev.append(("diag", ln))
         gl._close_file = lambda fx=None: _vc_ev.append(("close",)) or True
-        gl.wifi_stop = lambda: _vc_ev.append(("wifi_stop",))
+        gl._wf.wifi_stop = lambda: _vc_ev.append(("wifi_stop",))
         gl.Pin = _VcPin
         gl.VBAT_CUTOFF = 3.0
         gl.DIAG = 60000
@@ -873,7 +873,7 @@ if _vc_ok:
         if hasattr(_vc_m, "ADC"):
             del _vc_m.ADC
         _vc_m.deepsleep = _deepsleep
-        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+        (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
          gl.ENV_FILE, gl._wdt, _reset_cause[0], gl.DIAG, gl.flush) = _vc_saved
         _vb_reset()
         if hasattr(gl._bat, "_vb_low"):
@@ -974,7 +974,7 @@ check("VBAT-CUT: .env VBAT_CUTOFF: 0 off, VBAT_CUT_RANGE taken, the rest refused
 # left's line _vb_say kept goes before it. The real track file and diag
 # log, a full flash for the last write.
 _vx_ok = hasattr(gl._bat, "_vbat_cut")
-_vx_saved = (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
+_vx_saved = (gl.LOG_DIR, gl._wf.wifi_stop, gl.DIAG, gl._close_file,
              builtins.open, sys.modules["machine"].deepsleep, gl._hold_drop)
 _vx_dir = tempfile.mkdtemp(prefix="vcut-")
 _vx_bo = builtins.open
@@ -1017,10 +1017,10 @@ def _vx_cut(fail=None, kept=False, rel=None):
     if kept:
         gl._bat._vb_say("battery off the top 4.05 V, samples again", t_ - 120, False)
         gl._bat._vb_say("battery off the top 4.00 V, samples again", t_ - 60, False)
-    w0_ = dict(gl.wifi)
+    w0_ = dict(gl._wf.wifi)
     if rel is not None:
         gl.log["still"]["last_home"] = True
-        gl.wifi.update(state="connected", home=True)
+        gl._wf.wifi.update(state="connected", home=True)
 
         def _rel(sl, t):
             raise rel
@@ -1035,8 +1035,8 @@ def _vx_cut(fail=None, kept=False, rel=None):
         builtins.open = _vx_bo
         gl._close_file = _vx_saved[3]
         gl._hold_drop = _vx_saved[6]
-        gl.wifi.clear()
-        gl.wifi.update(w0_)
+        gl._wf.wifi.clear()
+        gl._wf.wifi.update(w0_)
     lines_ = diag_lines()
     _clock[0] += 600000                  # the wake, a boot
     gl._diag_prev()
@@ -1047,7 +1047,7 @@ def _vx_cut(fail=None, kept=False, rel=None):
 if _vx_ok:
     try:
         gl.LOG_DIR = _vx_dir
-        gl.wifi_stop = lambda: None
+        gl._wf.wifi_stop = lambda: None
         gl.DIAG = 60000
         sys.modules["machine"].deepsleep = _deepsleep
         vx["ok"] = _vx_cut()
@@ -1061,7 +1061,7 @@ if _vx_ok:
         import traceback
         traceback.print_exc()
     finally:
-        (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, gl._close_file,
+        (gl.LOG_DIR, gl._wf.wifi_stop, gl.DIAG, gl._close_file,
          builtins.open, sys.modules["machine"].deepsleep, gl._hold_drop) = _vx_saved
         gl.log_reset()
         gl._bat._vb_said.clear()
@@ -1125,7 +1125,7 @@ check("VBAT-CUT-EXIT: the hold's release at home that raised is in the cutoff's 
 # charge), no other file (not an empty one); at home the drift within
 # STILL_NEAR of the last fix dropped (`stay drift dropped`), the way in kept
 _vd_ok = hasattr(gl._bat, "_vbat_cut") and hasattr(gl._bat, "_vb_low")
-_vd_saved = (gl.LOG_DIR, gl.wifi_stop, gl.DIAG, getattr(_vc_m, "ADC", None), RTC.mem)
+_vd_saved = (gl.LOG_DIR, gl._wf.wifi_stop, gl.DIAG, getattr(_vc_m, "ADC", None), RTC.mem)
 _vd_dir = tempfile.mkdtemp(prefix="vcut-held-")
 _vd_sec = [12 * 3600]
 _VD_M = 1 / 111195.0                     # degrees per metre (lat)
@@ -1159,9 +1159,9 @@ def _vd_run(home):
     gl._bat._vb_chg[0] = None
     gl._rcv.reset()
     gl.log_reset()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
-    gl.wifi.update(state="connected" if home else "offline", home=home)
+    gl._wf.wifi.update(state="connected" if home else "offline", home=home)
     gl.st["settled"] = True
     diag_clear()
     for n_ in os.listdir(_vd_dir):
@@ -1199,7 +1199,7 @@ def _vd_run(home):
 if _vd_ok:
     try:
         gl.LOG_DIR = _vd_dir
-        gl.wifi_stop = lambda: None
+        gl._wf.wifi_stop = lambda: None
         gl.DIAG = 60000
         _vc_m.ADC = _VbAdc
         vd["away"] = _vd_run(False)
@@ -1209,7 +1209,7 @@ if _vd_ok:
         import traceback
         traceback.print_exc()
     finally:
-        gl.LOG_DIR, gl.wifi_stop, gl.DIAG, _a, RTC.mem = _vd_saved
+        gl.LOG_DIR, gl._wf.wifi_stop, gl.DIAG, _a, RTC.mem = _vd_saved
         if _a is None:
             if hasattr(_vc_m, "ADC"):
                 del _vc_m.ADC
@@ -1219,7 +1219,7 @@ if _vd_ok:
         gl._bat._vb_low[:] = [0]
         gl._rcv.reset()
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.up_reset()
         diag_clear()
         _deepsleeps[:] = []
@@ -1290,9 +1290,9 @@ check("VBAT-CUT-HELD: at home the held drift within STILL_NEAR of the last fix "
 # is a diag line, not a silent cutoff off. The state follows the boot-fail
 # count's line in RTC memory: main.py and gps_boot read and keep that line.
 _vw_ok = hasattr(gl._bat, "_vb_rtc") and all(hasattr(gl, n_) for n_ in ("VBAT_WAKE_MAX", "VBAT_WAKE_LIFT"))
-_vw_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+_vw_saved = (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
              gl.ENV_FILE, gl._wdt, gl.DIAG, gl.flush, gl.load_env, gl.log_reset,
-             gl.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
+             gl._wf.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
              builtins.open, RTC.mem, _vc_m.deepsleep)
 _vw_ev = []
 vw = {}
@@ -1371,7 +1371,7 @@ if _vw_ok:
     try:
         gl._diag_write = lambda ln: _vw_ev.append(("diag", ln))
         gl._close_file = lambda fx=None: True
-        gl.wifi_stop = lambda: None
+        gl._wf.wifi_stop = lambda: None
         gl.flush = lambda *a, **k: None
         gl.VBAT_CUTOFF = 3.0
         gl.DIAG = 60000
@@ -1413,7 +1413,7 @@ if _vw_ok:
         gl.Pin = _VwPin
         gl.load_env = _vw_spy("load_env", _vw_saved[9])
         gl.log_reset = _vw_spy("log_reset", _vw_saved[10])
-        gl.wifi_reset = _vw_spy("wifi_reset", _vw_saved[11])
+        gl._wf.wifi_reset = _vw_spy("wifi_reset", _vw_saved[11])
         gl.up_reset = _vw_spy("up_reset", _vw_saved[12])
         gl._rcv.reset = _vw_spy("rcv_reset", _vw_saved[13])
         gl._rcv.uart.init = lambda *a, **k: _vw_ev.append(("uart_init", k))
@@ -1462,9 +1462,9 @@ if _vw_ok:
         gl._rcv.uart.__dict__.pop("init", None)
         if hasattr(gl._bat, "_vb_chg"):
             gl._bat._vb_chg[0] = None
-        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
+        (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.Pin, gl.VBAT_CUTOFF,
          gl.ENV_FILE, gl._wdt, gl.DIAG, gl.flush, gl.load_env, gl.log_reset,
-         gl.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
+         gl._wf.wifi_reset, gl.up_reset, gl._rcv.reset, gl._diag_boot,
          builtins.open, RTC.mem, _vc_m.deepsleep) = _vw_saved
         _vb_reset()
         _reset_cause[0] = 1
@@ -1640,7 +1640,7 @@ check("VBAT-WAKE: RTC memory: main.py and gps_boot read the count before the "
 _vu_ok = (all(hasattr(gl._bat, n_) for n_ in ("_usb_host", "_vbat_sign"))
           and all(hasattr(gl, n_) for n_ in ("USB_FRAME_REG", "VBAT_BOOT_RISE", "VBAT_SIGN")))
 _vu_m = gl.machine
-_vu_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF,
+_vu_saved = (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.VBAT_CUTOFF,
              getattr(gl, "_USB_SOF", None), gl._tft, gl.DIAG, gl.flush, gl.ENV_FILE,
              gl._wdt, gl._diag_boot, RTC.mem, _vu_m.deepsleep, gl.load_env)
 _vu_ev = []
@@ -1734,7 +1734,7 @@ if _vu_ok:
     try:
         gl._diag_write = lambda ln: _vu_ev.append(("diag", ln))
         gl._close_file = lambda fx=None: True
-        gl.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
+        gl._wf.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
         gl.flush = lambda *a, **k: None
         gl.VBAT_CUTOFF = 3.0
         gl.DIAG = 60000
@@ -1883,7 +1883,7 @@ if _vu_ok:
             del _vu_m.ADC
         if hasattr(_vu_m, "mem32"):
             del _vu_m.mem32
-        (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF, _vu_sof, gl._tft,
+        (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.VBAT_CUTOFF, _vu_sof, gl._tft,
          gl.DIAG, gl.flush, gl.ENV_FILE, gl._wdt, gl._diag_boot, RTC.mem,
          _vu_m.deepsleep, gl.load_env) = _vu_saved
         if _vu_sof is not None:
@@ -2068,7 +2068,7 @@ check("VBAT-USB: run(): a power-on low on a USB host starts, its line after .env
 #   rule); two in a row are none, said so ("read failed").
 # - A sign that raised said nothing: printed, a diag line a kind.
 _vr_ok = all(hasattr(gl._bat, n_) for n_ in ("_vb_chg_store", "_vb_chg_load", "_vb_restart"))
-_vr_saved = (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF,
+_vr_saved = (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.VBAT_CUTOFF,
              getattr(gl, "_USB_SOF", None), gl._tft, gl.flush, RTC.mem, _vu_m.deepsleep)
 vr = {}
 
@@ -2099,7 +2099,7 @@ try:
     _vu_m.deepsleep = _vu_ds
     gl._diag_write = lambda ln: _vu_ev.append(("diag", ln))
     gl._close_file = lambda fx=None: True
-    gl.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
+    gl._wf.wifi_stop = lambda: _vu_ev.append(("wifi_stop",))
     gl.flush = lambda *a, **k: None
     gl.VBAT_CUTOFF = 3.0
     gl._USB_SOF = True
@@ -2172,7 +2172,7 @@ finally:
     for n_ in ("ADC", "mem32"):
         if hasattr(_vu_m, n_):
             delattr(_vu_m, n_)
-    (gl._diag_write, gl._close_file, gl.wifi_stop, gl.VBAT_CUTOFF, _vr_sof, gl._tft,
+    (gl._diag_write, gl._close_file, gl._wf.wifi_stop, gl.VBAT_CUTOFF, _vr_sof, gl._tft,
      gl.flush, RTC.mem, _vu_m.deepsleep) = _vr_saved
     if _vr_sof is not None:
         gl._USB_SOF = _vr_sof
@@ -2411,7 +2411,7 @@ check("VBAT-R2: a brownout (a power-on to reset_cause; the chip's own cause the 
 #   every reset cause, never failing (its own cause per reset now: _VU_RST).
 _r3_ok = _r2_ok and hasattr(gl._bat, "_vb_bo") and hasattr(gl._bat, "_vb_bug")
 _r3_saved = (gl._diag_write, gl.VBAT_CUTOFF, getattr(gl, "_USB_SOF", None), gl._tft,
-             RTC.mem, _vu_m.deepsleep, gl._bat._vbat_sign, gl._close_file, gl.wifi_stop,
+             RTC.mem, _vu_m.deepsleep, gl._bat._vbat_sign, gl._close_file, gl._wf.wifi_stop,
              gl.flush, gl.ENV_FILE, gl._wdt, gl._diag_boot, gl.load_env)
 r3 = {}
 
@@ -2443,7 +2443,7 @@ try:
     gl._diag_write = _r2_ev.append
     gl._bat._vbat_sign = lambda *a: _r2_ev.append(("sign",) + a)
     gl._close_file = lambda fx=None: True
-    gl.wifi_stop = lambda: None
+    gl._wf.wifi_stop = lambda: None
     gl.flush = lambda *a, **k: None
     gl.VBAT_CUTOFF = 3.0
     gl._USB_SOF = True
@@ -2559,7 +2559,7 @@ finally:
         if hasattr(_vu_m, n_):
             delattr(_vu_m, n_)
     (gl._diag_write, gl.VBAT_CUTOFF, _r3_sof, gl._tft, RTC.mem, _vu_m.deepsleep,
-     gl._bat._vbat_sign, gl._close_file, gl.wifi_stop, gl.flush, gl.ENV_FILE, gl._wdt,
+     gl._bat._vbat_sign, gl._close_file, gl._wf.wifi_stop, gl.flush, gl.ENV_FILE, gl._wdt,
      gl._diag_boot, gl.load_env) = _r3_saved
     if _r3_sof is not None:
         gl._USB_SOF = _r3_sof
@@ -2928,7 +2928,7 @@ check("VBAT-R4: the import keeps the GNSS's rail off on a brownout's boot (the "
 #   reads in a row ending the running cutoff's low count.
 _r5_saved = (gl._diag_write, gl.VBAT_CUTOFF, getattr(gl, "_USB_SOF", None), gl._tft,
              RTC.mem, _vu_m.deepsleep, gl._bat._vbat_sign, gl._wdt, gl._bat._vbat_read,
-             gl.ENV_FILE, gl._gps_sys_env, gl._close_file, gl.wifi_stop, gl.flush)
+             gl.ENV_FILE, gl._wf._gps_sys_env, gl._close_file, gl._wf.wifi_stop, gl.flush)
 r5 = {}
 
 
@@ -2978,7 +2978,7 @@ try:
     gl._diag_write = _r2_ev.append
     gl._bat._vbat_sign = lambda *a: _r2_ev.append(("sign",) + a)
     gl._close_file = lambda fx=None: True
-    gl.wifi_stop = lambda: None
+    gl._wf.wifi_stop = lambda: None
     gl.flush = lambda *a, **k: None
     gl.VBAT_CUTOFF = 3.0
     gl._USB_SOF = True
@@ -3028,7 +3028,7 @@ try:
 
     def _r5_stop(*a):
         raise _VwStop()
-    gl._gps_sys_env = _r5_stop
+    gl._wf._gps_sys_env = _r5_stop
     try:
         r5["run_under"] = _r5_run(3, [3.10, 3.10])
         r5["run_go"] = _r5_run(3, [None, 3.45])
@@ -3051,8 +3051,8 @@ finally:
         if hasattr(_vu_m, n_):
             delattr(_vu_m, n_)
     (gl._diag_write, gl.VBAT_CUTOFF, _r5_sof, gl._tft, RTC.mem, _vu_m.deepsleep,
-     gl._bat._vbat_sign, gl._wdt, gl._bat._vbat_read, gl.ENV_FILE, gl._gps_sys_env,
-     gl._close_file, gl.wifi_stop, gl.flush) = _r5_saved
+     gl._bat._vbat_sign, gl._wdt, gl._bat._vbat_read, gl.ENV_FILE, gl._wf._gps_sys_env,
+     gl._close_file, gl._wf.wifi_stop, gl.flush) = _r5_saved
     if _r5_sof is not None:
         gl._USB_SOF = _r5_sof
     _VuMem.host, _VuMem.fail, _VuMem.rst = True, None, None

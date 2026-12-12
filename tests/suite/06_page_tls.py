@@ -29,10 +29,10 @@ try:
     ta.append((gl._tls_state(), dict(gl._web_rows()).get("tls"),
                gl.UPLOAD_UNVERIFIED))
     make_trk(ta_p, 3)
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     pump()
     ta.append((len(_posts), gl.up["state"], os.path.exists(ta_p)))
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     pump()
     ta.append((len(_posts), os.path.exists(ta_p)))
     with open(gl.CA_FILE, "wb") as f:
@@ -40,7 +40,7 @@ try:
     tls_ctx_reset()
     gl._tls_context()
     make_trk(ta_p, 3)
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     _posts[:] = []
     pump()
     ta.append((gl._tls_state(), len(_posts), os.path.exists(ta_p)))
@@ -73,7 +73,7 @@ finally:
     gl.UPLOAD_UNVERIFIED = "1"
     gl.CA_FILE = "/ca.der"
     gl.DIAG = ta_dg
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     if ta_tls is None:
         sys.modules.pop("tls", None)
     else:
@@ -517,7 +517,7 @@ for n_ in os.listdir(up_td):
     os.remove(os.path.join(up_td, n_))
 online(up_td)
 gl.up["url"], gl.up["key"] = "https://d.example", "k"
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 make_trk(os.path.join(up_td, "20261006_100000.trk"), 3)
 _resets[:] = []
 for _ in range(gl.TLS_REBOOT_N):
@@ -531,7 +531,7 @@ check("TLS: ENOMEM TLS_REBOOT_N times at home -> one controlled reboot",
       len(_resets) == 1 and gl.up["enomem"] >= gl.TLS_REBOOT_N,
       "resets=%d enomem=%d" % (len(_resets), gl.up["enomem"]))
 _post_raise[0] = None
-gl.wifi["home"] = False
+gl._wf.wifi["home"] = False
 
 # UPL-3: the TLS reboot is rate limited as the low-memory one: it writes
 # LOWIDF_MARK, and after a boot it took, none before LOWIDF_REBOOT_GAP of
@@ -540,7 +540,7 @@ gl.wifi["home"] = False
 u3_mark = os.path.exists(gl.LOWIDF_MARK)
 online(up_td)                            # the next boot takes the mark
 gl.up["url"], gl.up["key"] = "https://d.example", "k"
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 make_trk(os.path.join(up_td, "20261006_100000.trk"), 3)
 u3_saved = list(_gck._up)
 _gck._up[:] = [0, _clock[0], 0]           # just booted
@@ -559,7 +559,7 @@ try:
         _clock[0] += gl.LOWIDF_RETRY
 finally:
     _post_raise[0] = None
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     _gck._up[:] = u3_saved
 check("UPL-3: a TLS reboot writes LOWIDF_MARK, the next waits "
       "LOWIDF_REBOOT_GAP of uptime",
@@ -575,7 +575,7 @@ for n_ in os.listdir(up_td):
     os.remove(os.path.join(up_td, n_))
 online(up_td)
 gl.up["url"], gl.up["key"] = "https://d.example", "k"
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 make_trk(os.path.join(up_td, "20261006_110000.trk"), 3)
 _resets[:] = []
 seq = ([OSError(12)] * (gl.TLS_REBOOT_N - 1) + [OSError(113)]
@@ -590,7 +590,7 @@ try:
         _clock[0] += 1000
 finally:
     _post_raise[0] = None
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("ENOMEM-RUN: ENOMEMs split by a network error never reboot",
       not _resets and gl.up["enomem"] == gl.TLS_REBOOT_N - 1,
       "resets=%d enomem=%d" % (len(_resets), gl.up["enomem"]))
@@ -603,12 +603,12 @@ make_trk(os.path.join(up_td, "20261006_120000.trk"), 3)
 real_idf_ = gl.idf_heap
 _resets[:] = []
 try:
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     gl.idf_heap = lambda: (30, 20)
     pump()
     lowidf_away = gl.up["state"]
     gl.idf_heap = lambda: (157, 126)
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     _post_raise[0] = OSError(113)
     try:
         pump()
@@ -617,7 +617,7 @@ try:
 finally:
     gl.idf_heap = real_idf_
     _post_raise[0] = None
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("ENOMEM-LOWIDF: low idf away, then a net error at home: no reboot",
       lowidf_away == "low idf" and not _resets
       and gl.up["state"] == "err net", "resets=%d state=%s" % (
@@ -1040,10 +1040,10 @@ gl.idf_heap = lambda: (30, 20)
 _posts[:] = []
 _resets[:] = []
 try:
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     pump()
     away = (len(_posts), gl.up["state"], len(_resets))
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     try:
         pump()
     except SystemExit:
@@ -1052,7 +1052,7 @@ try:
             gl.up["next_at"] - _clock[0])
 finally:
     gl.idf_heap = real_idf
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("LOWIDF: below TLS_MIN_KB no POST; away it waits, at home too at first",
       away == (0, "low idf", 0)
       and home == (0, 0, "low idf", gl.LOWIDF_RETRY),
@@ -1068,7 +1068,7 @@ online(up_td)
 gl.up["url"], gl.up["key"] = "https://d.example", "k"
 make_trk(os.path.join(up_td, "20261007_100000.trk"), 3)
 gl.idf_heap = lambda: (30, 20)
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 _posts[:] = []
 _resets[:] = []
 steps = []
@@ -1082,7 +1082,7 @@ try:
         steps.append(len(_resets))
 finally:
     gl.idf_heap = real_idf
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("LOWIDF-WAIT: at home a reboot only after LOWIDF_WAIT of low idf",
       steps == [0, 0, 0, 1] and not _posts and os.path.exists(mark),
       "%r posts %d mark %s" % (steps, len(_posts), os.path.exists(mark)))
@@ -1096,7 +1096,7 @@ took = (gl.up.get("lowidf_boot"), os.path.exists(mark))
 saved_up = list(_gck._up)
 _gck._up[:] = [0, _clock[0], 0]           # just booted
 gl.idf_heap = lambda: (30, 20)
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 _resets[:] = []
 t_boot = _clock[0]
 t_reboot = None
@@ -1111,7 +1111,7 @@ try:
         _clock[0] += retry_ms
 finally:
     gl.idf_heap = real_idf
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     _gck._up[:] = saved_up
 check("LOWIDF-RATE: at most one low-idf reboot per LOWIDF_REBOOT_GAP",
       took == (True, False) and t_reboot is not None
@@ -1127,7 +1127,7 @@ gl.up["url"], gl.up["key"] = "https://d.example", "k"
 make_trk(os.path.join(up_td, "20261007_100000.trk"), gl.UPLOAD_BATCH * 3)
 low_now = [True]
 gl.idf_heap = lambda: (30, 20) if low_now[0] else (157, 126)
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 _resets[:] = []
 _posts[:] = []
 try:
@@ -1143,7 +1143,7 @@ try:
             pass
 finally:
     gl.idf_heap = real_idf
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("LOWIDF-BACK: a recovered IDF heap restarts the LOWIDF_WAIT",
       not _resets and len(_posts) == 1, "resets %d posts %d" % (
           len(_resets), len(_posts)))
@@ -1168,12 +1168,12 @@ gl.gc.collect = _collect
 _posts[:] = []
 _resets[:] = []
 try:
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     pump()
 finally:
     gl.idf_heap = real_idf
     gl.gc.collect = real_collect
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("LOWIDF-GC: low IDF heap -> gc.collect() first, then the upload goes",
       len(_posts) >= 1 and not _resets and gl.up["state"] != "low idf",
       "%d posts %d resets %r" % (len(_posts), len(_resets), gl.up["state"]))
@@ -1199,16 +1199,16 @@ try:
     for _ in range(2):
         pump()
         lp_waits.append(gl.up["next_at"] - _clock[0])
-    lp_wait_away = gl._upload_wait(_clock[0])
-    _lp_home = gl.at_home
-    gl.at_home = lambda: True
+    lp_wait_away = gl._wf._upload_wait(_clock[0])
+    _lp_home = gl._wf.at_home
+    gl._wf.at_home = lambda: True
     try:
         lp_home = []
         for _ in range(3):
             pump()
             lp_home.append(gl.up["next_at"] - _clock[0])
     finally:
-        gl.at_home = _lp_home
+        gl._wf.at_home = _lp_home
     gl.gc.mem_free = lambda: 126 * 1024 + 20000
     pump()
     ok_ = (len(_posts), os.path.exists(lp_p))
@@ -1240,7 +1240,7 @@ check("LOWPY-RETRY: low mem at home retries after LOWIDF_RETRY each time (no dou
 
 def _lp_run(home_, limit):
     """ms of low Python heap until the reboot, None if none in limit."""
-    gl.wifi["home"] = home_
+    gl._wf.wifi["home"] = home_
     t0 = _clock[0]
     while _clock[0] - t0 <= limit:
         try:
@@ -1284,7 +1284,7 @@ finally:
     else:
         gl._idf_info = real_idf_info
     gl.DIAG = 0
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     _gck._up[:] = saved_up
 diag_clear()
 if os.path.exists(mark):
@@ -1595,7 +1595,7 @@ check("WRAP-GPS: storm mark, restart times, satellite list end, not wrap",
 # PAGE: web.html draws the boxes from /status.json (node runs its view())
 gl._rcv.reset()
 gl.up_reset()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.st.update(rx=_clock[0], pos_at=_clock[0], valid=True, fixtype=3, quality=1,
              hdop=0.88199996, lat=47.1, lon=18.4)
 gl.st["svs"] = [(16, 26, 0, 90, True, False, 0, 26, 21),
@@ -1603,7 +1603,7 @@ gl.st["svs"] = [(16, 26, 0, 90, True, False, 0, 26, 21),
                 (5, 0, None, 0, False, False, 1, 0, 0)]
 gl.st["svs_at"] = _clock[0]
 gl.up["left"] = 120
-gl.wifi.update(state="connected", ssid="<x>", rssi=-75)
+gl._wf.wifi.update(state="connected", ssid="<x>", rssi=-75)
 _diag_saved = gl._web_diag
 gl._web_diag = lambda: ["up 60 utc 20261031T053014Z nmea 9/1 gpsboots 0 "
                          "loops 0 sats 21/13 fix 3D_fix hdop 0.9 points 4 "
@@ -1615,7 +1615,7 @@ gl.idf_heap = lambda: (157, 144)
 page_json = _web_json()
 gl.idf_heap = _idf_saved
 gl.st["valid"] = False
-gl.wifi.update(state="off", ssid=None, rssi=None)
+gl._wf.wifi.update(state="off", ssid=None, rssi=None)
 gl.st["svs"] = None
 page_json2 = _web_json()
 # no HDOP yet (no GGA in the last STALE ms)

@@ -57,16 +57,16 @@ def rv_nets(home_ip=None):
 
 def rv_connect(ok, aps, nets=None):
     online(rv_td)
-    gl.wifi["nets"] = nets or rv_nets()
+    gl._wf.wifi["nets"] = nets or rv_nets()
     WLAN.ok = set(ok)
     WLAN.scan_aps = aps
-    gl.wifi["wlan"] = w = WLAN(0)
+    gl._wf.wifi["wlan"] = w = WLAN(0)
     w.active(True)
-    gl._wifi_begin_round(w)
+    gl._wf._wifi_begin_round(w)
     for _ in range(30):
         _clock[0] += 500
-        gl.wifi_tick()
-        if gl.wifi["state"] == "connected":
+        gl._wf.wifi_tick()
+        if gl._wf.wifi["state"] == "connected":
             break
     return w
 
@@ -86,7 +86,7 @@ try:
         gl.log["still"] = sl = gl._still_state()
         sl.update(active=True, anchor=(47.5, 19.0), aref=(47.5, 19.0), n=100)
         try:
-            found = gl._scan_known(w)
+            found = gl._wf._scan_known(w)
             for _ in range(8):
                 gl._stay_scan(w.scan())
         except Exception as e:
@@ -101,7 +101,7 @@ try:
     # W-3: an away stay on a hotspot lets the radio sleep once uploaded
     gl.WEB, gl.WEB_AWAY = True, False
     w = rv_connect(["hot"], [("hot", -50), ("cafe", -60, b"\x04" * 6)])
-    conn = gl.wifi["state"] == "connected" and not gl.wifi["home"]
+    conn = gl._wf.wifi["state"] == "connected" and not gl._wf.wifi["home"]
     gl.log["clock"] = (800000000, gl._stamp())
     gl.log["still"] = sl = gl._still_state()
     sl.update(active=True, anchor=(47.5, 19.0), aref=(47.5, 19.0), n=100)
@@ -109,10 +109,10 @@ try:
     for _ in range(20 * 60):
         _clock[0] += 1000
         gl.log_tick()
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         gl.upload_tick()
-        if not states or states[-1] != gl.wifi["state"]:
-            states.append(gl.wifi["state"])
+        if not states or states[-1] != gl._wf.wifi["state"]:
+            states.append(gl._wf.wifi["state"])
     check("W-3: an away stay on a hotspot: the radio sleeps once idle",
           conn and "sleep" in states and gl.log["file"] is not None,
           repr(states))
@@ -121,15 +121,15 @@ try:
     gl.WEB = True
     w = rv_connect(["home"], [("home", -50)])
     WLAN.ok, WLAN.scan_aps = set(), []
-    gl._wifi_off(w, "sleep")             # as after a failed round
+    gl._wf._wifi_off(w, "sleep")             # as after a failed round
     WLAN.ok, WLAN.scan_aps = {"home"}, [("home", -50)]
     t0 = _clock[0]
     back = None
     for _ in range(5 * 60):
         _clock[0] += 1000
-        gl.keepalive_tick(_clock[0])
-        gl.wifi_tick()
-        if gl.wifi["state"] == "connected":
+        gl._wf.keepalive_tick(_clock[0])
+        gl._wf.wifi_tick()
+        if gl._wf.wifi["state"] == "connected":
             back = (_clock[0] - t0) // 1000
             break
     check("W-8: WEB, radio asleep, home seen by a keep-alive scan -> back",
@@ -143,9 +143,9 @@ try:
     now = _clock[0]
     gl.up["hold"] = {trk: now + 1800000}
     gl.up["state"] = "held"
-    wait = gl._upload_wait(now)
+    wait = gl._wf._upload_wait(now)
     gl.up["hold"] = {trk: now - 1}
-    due = gl._upload_wait(now)
+    due = gl._wf._upload_wait(now)
     gl.up["hold"] = {}
     os.remove(trk)
     check("W-9: all tracks held -> wait until the first hold ends",
@@ -161,8 +161,8 @@ try:
     try:
         gl.up.update(state="held", next_at=0)
         gl.up["hold"] = {trk: time.ticks_add(5000, 1000)}
-        w9_fresh = gl._upload_wait(5000)
-        w9_stale = gl._upload_wait((5000 + 7 * 86400000) % _w9)
+        w9_fresh = gl._wf._upload_wait(5000)
+        w9_stale = gl._wf._upload_wait((5000 + 7 * 86400000) % _w9)
     finally:
         time.ticks_diff, time.ticks_add = _w9d, _w9a
         gl.up["hold"] = {}
@@ -172,8 +172,8 @@ try:
 
     # W-22: lost -> offline stops the IDF reconnect before the round
     w = rv_connect(["hot"], [("hot", -50)])
-    gl.wifi["state"] = "lost"
-    gl.wifi["try_at"] = _clock[0] - 10 * gl.LOST_GRACE
+    gl._wf.wifi["state"] = "lost"
+    gl._wf.wifi["try_at"] = _clock[0] - 10 * gl.LOST_GRACE
     w._status = 5
     w._requested = True
     WLAN.ok = set()
@@ -184,7 +184,7 @@ try:
                                     real_disc(self) if real_disc else None)
     WLAN.scan = lambda self: (calls.append("scan"), real_scan2(self))[1]
     try:
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     finally:
         if real_disc:
             WLAN.disconnect = real_disc
@@ -194,15 +194,15 @@ try:
           and calls.index("disc") < calls.index("scan"), repr(calls))
 
     # W-23: no .env: the scan pulses get a WLAN of their own
-    gl.wifi_reset()
-    gl.wifi["state"] = "no .env"
-    gl._pb_w = None
-    n0 = gl.wifi["pb_scans"]
+    gl._wf.wifi_reset()
+    gl._wf.wifi["state"] = "no .env"
+    gl._wf._pb_w = None
+    n0 = gl._wf.wifi["pb_scans"]
     _clock[0] += gl.PB_KEEPALIVE
-    gl.keepalive_tick(_clock[0])
+    gl._wf.keepalive_tick(_clock[0])
     check("W-23: without .env the keep-alive still pulses",
-          gl.wifi["pb_scans"] == n0 + 1 and gl._pb_w is not None,
-          "%d" % gl.wifi["pb_scans"])
+          gl._wf.wifi["pb_scans"] == n0 + 1 and gl._wf._pb_w is not None,
+          "%d" % gl._wf.wifi["pb_scans"])
 
     # DHCP after a static network: always asked for once any net is static
     cfgs = []
@@ -215,9 +215,9 @@ try:
         return ("192.168.1.99", "255.255.255.0", "192.168.1.1", "1.1.1.1")
     WLAN.ifconfig = rec_ifc
     try:
-        gl.wifi["nets"] = rv_nets(("192.168.1.60", "255.255.255.0",
+        gl._wf.wifi["nets"] = rv_nets(("192.168.1.60", "255.255.255.0",
                                    "192.168.1.1", "192.168.1.1"))
-        gl._wifi_ip(w, gl.wifi["nets"][1])
+        gl._wf._wifi_ip(w, gl._wf.wifi["nets"][1])
     finally:
         if real_ifc:
             WLAN.ifconfig = real_ifc
@@ -225,15 +225,15 @@ try:
           cfgs == ["dhcp"], repr(cfgs))
 
     # hidden home: a failed try on a neighbour's blank AP is not repeated
-    gl.wifi_reset()
-    gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+    gl._wf.wifi_reset()
+    gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                         "hidden": True, "bssid": None, "ip": None}]
-    gl.wifi.update(blank_rssi=-40, blank_bssid=b"\x10" * 6, roaming=True)
-    ok_before = gl._blank_home_ok()
-    gl._mark_failed("home", "test")
-    ok_after = gl._blank_home_ok()
-    gl.wifi["blank_bssid"] = b"\x11" * 6
-    ok_other = gl._blank_home_ok()
+    gl._wf.wifi.update(blank_rssi=-40, blank_bssid=b"\x10" * 6, roaming=True)
+    ok_before = gl._wf._blank_home_ok()
+    gl._wf._mark_failed("home", "test")
+    ok_after = gl._wf._blank_home_ok()
+    gl._wf.wifi["blank_bssid"] = b"\x11" * 6
+    ok_other = gl._wf._blank_home_ok()
     check("HIDDEN: a blank AP whose home try failed is not tried again",
           ok_before and not ok_after and ok_other,
           "%r %r %r" % (ok_before, ok_after, ok_other))
@@ -241,21 +241,21 @@ try:
     # WR-4: a failed roam to the hidden home blamed that blank AP until
     # reboot (it may be our own router, briefly unreachable): the blame
     # ends after BLANK_BAD_HOLD and on any hidden-home connect
-    gl.wifi_reset()
-    gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+    gl._wf.wifi_reset()
+    gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                         "hidden": True, "bssid": None, "ip": None}]
-    gl.wifi["wlan"] = wb = WLAN(0)
-    gl.wifi.update(blank_rssi=-50, blank_bssid=b"\x12" * 6, roaming=True)
-    gl._mark_failed("home", "test")
-    held = not gl._blank_home_ok()
+    gl._wf.wifi["wlan"] = wb = WLAN(0)
+    gl._wf.wifi.update(blank_rssi=-50, blank_bssid=b"\x12" * 6, roaming=True)
+    gl._wf._mark_failed("home", "test")
+    held = not gl._wf._blank_home_ok()
     _clock[0] += gl.BLANK_BAD_HOLD
-    expired = gl._blank_home_ok()
-    gl.wifi["roaming"] = True
-    gl._mark_failed("home", "test")
-    again = not gl._blank_home_ok()
-    gl.wifi["ssid"] = "home"
-    gl._wifi_got_ip(wb)
-    cleared = gl._blank_home_ok()
+    expired = gl._wf._blank_home_ok()
+    gl._wf.wifi["roaming"] = True
+    gl._wf._mark_failed("home", "test")
+    again = not gl._wf._blank_home_ok()
+    gl._wf.wifi["ssid"] = "home"
+    gl._wf._wifi_got_ip(wb)
+    cleared = gl._wf._blank_home_ok()
     check("WR-4: a blamed blank AP is cleared by time and by a home connect",
           held and expired and again and cleared,
           "%r %r %r %r" % (held, expired, again, cleared))
@@ -271,25 +271,25 @@ try:
     mine_b, neigh_b = b"\x41" * 6, b"\x42" * 6
     w = rv_connect(["home"], [("", -55, mine_b), ("hot", -40)],
                    nets=[dict(n) for n in hid_nets])
-    conn = gl.wifi["state"] == "connected" and gl.wifi["ssid"] == "home"
-    gl.wifi_tick()                       # the learning scan
-    learned = list(gl.wifi.get("home_aps") or [])
-    gl._wifi_off(w, "sleep")
+    conn = gl._wf.wifi["state"] == "connected" and gl._wf.wifi["ssid"] == "home"
+    gl._wf.wifi_tick()                       # the learning scan
+    learned = list(gl._wf.wifi.get("home_aps") or [])
+    gl._wf._wifi_off(w, "sleep")
     WLAN.scan_aps = [("", -40, neigh_b), ("hot", -40)]
-    stranger = gl.home_in_range()
+    stranger = gl._wf.home_in_range()
     WLAN.scan_aps = [("", -60, mine_b), ("", -40, neigh_b)]
-    ours = gl.home_in_range()
+    ours = gl._wf.home_in_range()
     check("WR-5: the hidden home's BSSID is learned; strangers' blank APs "
           "no longer count as home", conn and learned == [mine_b]
           and stranger is False and ours is True,
           "%r %r %r %r" % (conn, learned, stranger, ours))
     w = rv_connect(["home"], [("", -55, mine_b), ("", -52, neigh_b),
                               ("hot", -40)], nets=[dict(n) for n in hid_nets])
-    gl.wifi_tick()
-    amb = list(gl.wifi.get("home_aps") or [])
-    gl._wifi_off(w, "sleep")
+    gl._wf.wifi_tick()
+    amb = list(gl._wf.wifi.get("home_aps") or [])
+    gl._wf._wifi_off(w, "sleep")
     WLAN.scan_aps = [("", -40, neigh_b)]
-    before = gl.home_in_range()
+    before = gl._wf.home_in_range()
     check("WR-5: two blank APs that fit: nothing learned, any counts as before",
           amb == [] and before is True, "%r %r" % (amb, before))
 
@@ -302,13 +302,13 @@ try:
     for _ in range(gl.WIFI_IDLE // 1000 + 5):
         _clock[0] += 1000
         gl.upload_tick()
-        gl.wifi_tick()
-    noenv = (gl.up["state"], gl.wifi["state"])
+        gl._wf.wifi_tick()
+    noenv = (gl.up["state"], gl._wf.wifi["state"])
     gl.up["url"] = "https://dawarich.example.com"
     now = _clock[0]
     gl.up.update(state="bad full", next_at=now + gl.BACKOFF_START,
                  hold={trk: now + gl.BACKOFF_MAX})
-    wait = gl._upload_wait(now)
+    wait = gl._wf._upload_wait(now)
     gl.up["hold"] = {}
     os.remove(trk)
     check("WR-29: 'no .env' lets the radio sleep; 'bad full' waits for the hold",
@@ -320,16 +320,16 @@ try:
     gl.WEB = True
     w = rv_connect(["home"], [("", -55, mine_b), ("hot", -40)],
                    nets=[dict(n) for n in hid_nets])
-    gl.wifi_tick()                       # learn
+    gl._wf.wifi_tick()                       # learn
     WLAN.ok, WLAN.scan_aps = set(), []
-    gl._wifi_off(w, "sleep")
+    gl._wf._wifi_off(w, "sleep")
     WLAN.ok, WLAN.scan_aps = {"home"}, [("", -55, mine_b)]
     t0, back = _clock[0], None
     for _ in range(5 * 60):
         _clock[0] += 1000
-        gl.keepalive_tick(_clock[0])
-        gl.wifi_tick()
-        if gl.wifi["state"] == "connected":
+        gl._wf.keepalive_tick(_clock[0])
+        gl._wf.wifi_tick()
+        if gl._wf.wifi["state"] == "connected":
             back = (_clock[0] - t0) // 1000
             break
     check("WR-30: a keep-alive scan seeing the hidden home's BSSID wakes it",
@@ -341,27 +341,27 @@ try:
     gl.PB_KEEPALIVE = 0
     w = rv_connect([], [])
     for _ in range(60):
-        if gl.wifi["state"] != "connecting":
+        if gl._wf.wifi["state"] != "connecting":
             break
         _clock[0] += 1000
-        gl.wifi_tick()
-    first = gl.wifi["state"]
+        gl._wf.wifi_tick()
+    first = gl._wf.wifi["state"]
     WLAN.ok, WLAN.scan_aps = {"home"}, [("home", -50)]
     t0, back = _clock[0], None
     for _ in range(10 * 60):
         _clock[0] += 1000
-        gl.wifi_tick()
-        if gl.wifi["state"] == "connected":
+        gl._wf.wifi_tick()
+        if gl._wf.wifi["state"] == "connected":
             back = (_clock[0] - t0) // 1000
             break
     w = rv_connect([], [])
     for _ in range(45 * 60 // 5):
         _clock[0] += 5000
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("WR-30: WEB without scan keep-alive: a failed round searches on, "
           "then sleeps", first == "not found" and back is not None
-          and back <= 120 and gl.wifi["state"] == "sleep",
-          "%r %r %r" % (first, back, gl.wifi["state"]))
+          and back <= 120 and gl._wf.wifi["state"] == "sleep",
+          "%r %r %r" % (first, back, gl._wf.wifi["state"]))
     gl.WEB, gl.PB_KEEPALIVE = False, 5000
 
     def wb_drop(w, aps_back, ok_back, after, limit=10 * 60):
@@ -374,9 +374,9 @@ try:
             if i == after:
                 WLAN.ok, WLAN.scan_aps = set(ok_back), aps_back
             _clock[0] += 1000
-            gl.wifi_tick()
-            gl.keepalive_tick(_clock[0])
-            if i > after and gl.wifi["state"] == "connected":
+            gl._wf.wifi_tick()
+            gl._wf.keepalive_tick(_clock[0])
+            if i > after and gl._wf.wifi["state"] == "connected":
                 return i + 1
         return None
 
@@ -392,11 +392,11 @@ try:
         ns = [dict(n) for n in hid_nets] if hid else rv_nets()
         w = rv_connect(["home"], aps, nets=ns)
         if hid:
-            gl.wifi["home_aps"] = [wb_mine]
+            gl._wf.wifi["home_aps"] = [wb_mine]
         for _ in range(30):
             _clock[0] += 1000
-            gl.wifi_tick()
-            gl.keepalive_tick(_clock[0])
+            gl._wf.wifi_tick()
+            gl._wf.keepalive_tick(_clock[0])
         wb_back.append(wb_drop(w, aps, ["home"], 60))
     check("WB-1: a weak home AP (-78 dBm) back after a router restart wakes "
           "the radio", all(b is not None and b <= 150 for b in wb_back),
@@ -406,8 +406,8 @@ try:
     w = rv_connect(["home"], aps)
     for _ in range(gl.WIFI_CHECK // 1000 + 2):
         _clock[0] += 1000
-        gl.wifi_tick()
-    rssi0 = gl.wifi["rssi"]
+        gl._wf.wifi_tick()
+    rssi0 = gl._wf.wifi["rssi"]
     back = wb_drop(w, aps, ["home"], 60)
     check("WB-1: a home link dropped under SEEN_MIN_RSSI searches on",
           rssi0 == -88 and back is not None and back <= 150,
@@ -420,9 +420,9 @@ try:
     w = rv_connect(["hot"], [("hot", -50)])
     for _ in range(60):
         _clock[0] += 1000
-        gl.wifi_tick()
-        gl.keepalive_tick(_clock[0])
-    on_hot = gl.wifi["state"] == "connected" and gl.wifi["ssid"] == "hot"
+        gl._wf.wifi_tick()
+        gl._wf.keepalive_tick(_clock[0])
+    on_hot = gl._wf.wifi["state"] == "connected" and gl._wf.wifi["ssid"] == "hot"
     back = wb_drop(w, [("hot", -50)], ["hot"], 20)
     check("WB-2: WEB_AWAY: a hotspot blip searches on (not 1 h asleep)",
           on_hot and back is not None and back <= 120,
@@ -435,9 +435,9 @@ try:
     w._requested = True
     for _ in range(30):
         _clock[0] += 1000
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("WB-2: without WEB_AWAY a hotspot drop still sleeps",
-          gl.wifi["state"] == "sleep", gl.wifi["state"])
+          gl._wf.wifi["state"] == "sleep", gl._wf.wifi["state"])
 
     # WEB-NET: SSIDn_WEB=1, the page on one's own phone hotspot without it
     # being home (a home flag on the phone made every place it went "home":
@@ -471,8 +471,8 @@ try:
     w = rv_connect(["hot"], [("hot", -50)], wn_n)
     for _ in range(5):
         _clock[0] += gl.WIFI_IDLE
-        gl.wifi_tick()
-    wn_state = (gl.wifi["state"], gl.wifi["ssid"], gl.wifi["home"],
+        gl._wf.wifi_tick()
+    wn_state = (gl._wf.wifi["state"], gl._wf.wifi["ssid"], gl._wf.wifi["home"],
                 w.active())
     wn_open = []
     wn_real_open = gl._web_open
@@ -491,8 +491,8 @@ try:
     w = rv_connect(["hot"], [("hot", -50)], wn_n)
     for _ in range(60):
         _clock[0] += 1000
-        gl.wifi_tick()
-        gl.keepalive_tick(_clock[0])
+        gl._wf.wifi_tick()
+        gl._wf.keepalive_tick(_clock[0])
     back = wb_drop(w, [("hot", -50)], ["hot"], 20)
     check("WEB-NET: a blip of the SSIDn_WEB hotspot searches on (not 1 h asleep)",
           back is not None and back <= 120, repr(back))
@@ -502,28 +502,28 @@ try:
     # drop and searched for WEB_SEARCH (~7 extra rounds in ~35 min)
     gl.WEB, gl.WEB_AWAY, gl.PB_KEEPALIVE = True, False, 0
     w = rv_connect(["hot"], [("hot", -50)])
-    gl.wifi["idle_at"] = gl._stamp() - gl.WIFI_IDLE // 1000
-    gl.wifi_tick()
-    slept = gl.wifi["state"]
+    gl._wf.wifi["idle_at"] = gl._stamp() - gl.WIFI_IDLE // 1000
+    gl._wf.wifi_tick()
+    slept = gl._wf.wifi["state"]
     WLAN.ok, WLAN.scan_aps = set(), []
-    real_br = gl._wifi_begin_round
+    real_br = gl._wf._wifi_begin_round
     wb_rounds = [0]
 
     def wb_round(w, real=real_br):
         wb_rounds[0] += 1
         return real(w)
-    gl._wifi_begin_round = wb_round
+    gl._wf._wifi_begin_round = wb_round
     try:
         for _ in range(int(2.5 * 3600) // 5):
             _clock[0] += 5000
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
     finally:
-        gl._wifi_begin_round = real_br
+        gl._wf._wifi_begin_round = real_br
     check("WB-3: a failed round after a deliberate sleep is no drop (no "
           "WEB_SEARCH rounds)", slept == "sleep" and wb_rounds[0] <= 3
-          and gl.wifi["state"] == "sleep" and gl.wifi["down_at"] is None,
-          "%r %d rounds %r %r" % (slept, wb_rounds[0], gl.wifi["state"],
-                                  gl.wifi["down_at"]))
+          and gl._wf.wifi["state"] == "sleep" and gl._wf.wifi["down_at"] is None,
+          "%r %d rounds %r %r" % (slept, wb_rounds[0], gl._wf.wifi["state"],
+                                  gl._wf.wifi["down_at"]))
     gl.WEB, gl.WEB_AWAY, gl.PB_KEEPALIVE = False, False, 5000
 
     # WB-4: a MemoryError after the scan (_stay_scan, _home_seen, the sort,
@@ -537,15 +537,15 @@ try:
     gl._stay_scan = wb_boom
     wb_err = []
     try:
-        gl.wifi["state"] = "not found"
-        gl.wifi["last_check"] = gl._stamp() - gl.wifi["backoff"] // 1000 - 1
+        gl._wf.wifi["state"] = "not found"
+        gl._wf.wifi["last_check"] = gl._stamp() - gl._wf.wifi["backoff"] // 1000 - 1
         try:
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
         except MemoryError as e:
             wb_err.append(("round", repr(e)))
-        tried = [c["ssid"] for c in gl.wifi.get("cand") or []]
+        tried = [c["ssid"] for c in gl._wf.wifi.get("cand") or []]
         try:
-            gl._try_roam_home(w)
+            gl._wf._try_roam_home(w)
         except MemoryError as e:
             wb_err.append(("roam", repr(e)))
     finally:
@@ -565,10 +565,10 @@ try:
                               ("every", [("hot", -50)], gl.UNLISTED_EVERY),
                               ("failed", [], 1)):
         WLAN.scan_aps = aps
-        gl.wifi["rounds"] = rounds
-        gl.wifi["empty"] = 0
-        gl.wifi["failed"] = {}
-        order[name] = [c["ssid"] for c in gl._candidate_order(w)]
+        gl._wf.wifi["rounds"] = rounds
+        gl._wf.wifi["empty"] = 0
+        gl._wf.wifi["failed"] = {}
+        order[name] = [c["ssid"] for c in gl._wf._candidate_order(w)]
     check("WB-5: no blank AP in a good scan: the hidden home waits for the "
           "UNLISTED_EVERY round", order == {"none": ["hot"],
                                              "blank": ["hot", "home"],
@@ -583,8 +583,8 @@ try:
     w = rv_connect(["hot"], [("", -50, b"\x63" * 6), ("hot", -40)],
                    nets=[dict(n) for n in hid_nets])
     _clock[0] += gl.FAIL_HOLD            # the boot round's home try
-    gl._try_roam_home(w)
-    roam_to = gl.wifi.get("ssid")
+    gl._wf._try_roam_home(w)
+    roam_to = gl._wf.wifi.get("ssid")
     WLAN.ok = set()
     wb_raise = [2]
 
@@ -597,15 +597,15 @@ try:
     try:
         for _ in range(30):
             _clock[0] += 500
-            gl.wifi_tick()
-            if gl.wifi["state"] != "connecting":
+            gl._wf.wifi_tick()
+            if gl._wf.wifi["state"] != "connecting":
                 break
     finally:
         del w.status
     check("WB-6: roaming is cleared once a roam's candidates are used up",
-          roam_to == "home" and gl.wifi["state"] in ("not found", "sleep")
-          and gl.wifi.get("roaming") is False,
-          "%r %r %r" % (roam_to, gl.wifi["state"], gl.wifi.get("roaming")))
+          roam_to == "home" and gl._wf.wifi["state"] in ("not found", "sleep")
+          and gl._wf.wifi.get("roaming") is False,
+          "%r %r %r" % (roam_to, gl._wf.wifi["state"], gl._wf.wifi.get("roaming")))
 
     # WR-e: wifi_tick asked any(home) of every configured network on every
     # loop pass: cached per nets list
@@ -616,12 +616,12 @@ try:
             WrNets.n += 1
             return list.__iter__(self)
     w = rv_connect(["hot"], [("hot", -50)])
-    gl.wifi["nets"] = WrNets(gl.wifi["nets"])
+    gl._wf.wifi["nets"] = WrNets(gl._wf.wifi["nets"])
     for _ in range(50):
         _clock[0] += 100
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
     check("WR-e: the 'any home network' flag is not rebuilt every pass",
-          WrNets.n <= 2 and gl.wifi["state"] == "connected", "%d" % WrNets.n)
+          WrNets.n <= 2 and gl._wf.wifi["state"] == "connected", "%d" % WrNets.n)
 
     # WR-3: the esp32 port raises RuntimeError ("Wifi Unknown Error 0x...")
     # for an unmapped IDF error (no memory in a scan); every WLAN call site
@@ -644,31 +644,31 @@ try:
         setattr(WLAN, k, rt_err)
     try:
         _clock[0] += gl.PB_KEEPALIVE
-        rt_try("keepalive connected", lambda: gl.keepalive_tick(_clock[0]))
-        rt_try("wifi_tick connected", gl.wifi_tick)
-        gl.wifi["state"] = "sleep"
-        rt_try("home_in_range", gl.home_in_range)
+        rt_try("keepalive connected", lambda: gl._wf.keepalive_tick(_clock[0]))
+        rt_try("wifi_tick connected", gl._wf.wifi_tick)
+        gl._wf.wifi["state"] = "sleep"
+        rt_try("home_in_range", gl._wf.home_in_range)
         _clock[0] += gl.PB_KEEPALIVE
-        rt_try("keepalive asleep", lambda: gl.keepalive_tick(_clock[0]))
-        gl.wifi["state"] = "not found"
-        gl.wifi["last_check"] = gl._stamp() - gl.wifi["backoff"] // 1000
-        rt_try("wifi_tick round", gl.wifi_tick)
-        gl.wifi["state"] = "connecting"
-        rt_try("wifi_tick connecting", gl.wifi_tick)
-        rt_try("wifi_stop", gl.wifi_stop)
+        rt_try("keepalive asleep", lambda: gl._wf.keepalive_tick(_clock[0]))
+        gl._wf.wifi["state"] = "not found"
+        gl._wf.wifi["last_check"] = gl._stamp() - gl._wf.wifi["backoff"] // 1000
+        rt_try("wifi_tick round", gl._wf.wifi_tick)
+        gl._wf.wifi["state"] = "connecting"
+        rt_try("wifi_tick connecting", gl._wf.wifi_tick)
+        rt_try("wifi_stop", gl._wf.wifi_stop)
         sys.modules["network"].WLAN = rt_err
-        gl._pb_w = None
-        rt_try("pb_wlan", gl._pb_wlan)
+        gl._wf._pb_w = None
+        rt_try("pb_wlan", gl._wf._pb_wlan)
         write_env(rv_td, "SSID=home\nWPA2=x\n")
-        gl.wifi_reset()
-        rt_try("wifi_start", gl.wifi_start)
+        gl._wf.wifi_reset()
+        rt_try("wifi_start", gl._wf.wifi_start)
     finally:
         for k in names:
             setattr(WLAN, k, real_w[k])
         sys.modules["network"].WLAN = real_ctor
-        gl._pb_w = None
+        gl._wf._pb_w = None
     check("WR-3: a RuntimeError from any WLAN call does not escape",
-          crashed == [] and gl.wifi["state"] == "error", repr(crashed))
+          crashed == [] and gl._wf.wifi["state"] == "error", repr(crashed))
 
     # R2: WiFi review 2 (hidden home, unlisted networks, "no .env")
     R2_OURS, R2_NEIGH, R2_MESH = b"\x51" * 6, b"\x52" * 6, b"\x53" * 6
@@ -685,17 +685,17 @@ try:
         write_env(rv_td, env_text)
         gl.LOG_DIR = rv_td
         gl.log_reset()
-        gl.wifi_reset()
+        gl._wf.wifi_reset()
         gl.up_reset()
-        gl.wifi_start()
-        return gl.wifi["wlan"]
+        gl._wf.wifi_start()
+        return gl._wf.wifi["wlan"]
 
     def r2_until(cond, secs, step=1000, pulse=False):
         for _ in range(secs * 1000 // step):
             _clock[0] += step
             if pulse:
-                gl.keepalive_tick(_clock[0])
-            gl.wifi_tick()
+                gl._wf.keepalive_tick(_clock[0])
+            gl._wf.wifi_tick()
             if cond():
                 return True
         return False
@@ -706,7 +706,7 @@ try:
         # first POST), then a hotspot connects: its tick learned a
         # neighbour's blank AP on the hotspot's channel as the hidden home
         w = r2_boot(r2_env, [("", -55, R2_OURS, 6)], ["home"])
-        first = (gl.wifi["state"], gl.wifi["ssid"])
+        first = (gl._wf.wifi["state"], gl._wf.wifi["ssid"])
         w._status = 0
         w._requested = False
         WLAN.ok = {"phone"}
@@ -714,17 +714,17 @@ try:
                          ("", -62, R2_NEIGH, 11)]
         WLAN.assoc_channel = 11
         _clock[0] += 1000
-        gl.wifi_tick()                   # connected -> lost
-        lost_learn = gl.wifi.get("learn")
-        r2_until(lambda: gl.wifi["state"] == "connected", 120)
-        gl.wifi_tick()
-        gl.wifi_tick()
+        gl._wf.wifi_tick()                   # connected -> lost
+        lost_learn = gl._wf.wifi.get("learn")
+        r2_until(lambda: gl._wf.wifi["state"] == "connected", 120)
+        gl._wf.wifi_tick()
+        gl._wf.wifi_tick()
         check("R2-1: a drop before the learning tick and a hotspot connect "
               "learn no neighbour's blank AP", first == ("connected", "home")
-              and not lost_learn and gl.wifi["ssid"] == "phone"
-              and gl.wifi["home_aps"] == [] and not gl.wifi.get("learn"),
-              "%r %r %s %r" % (first, lost_learn, gl.wifi["ssid"],
-                               gl.wifi["home_aps"]))
+              and not lost_learn and gl._wf.wifi["ssid"] == "phone"
+              and gl._wf.wifi["home_aps"] == [] and not gl._wf.wifi.get("learn"),
+              "%r %r %s %r" % (first, lost_learn, gl._wf.wifi["ssid"],
+                               gl._wf.wifi["home_aps"]))
         WLAN.assoc_channel = 1
 
         # R2-1: a wrong BSSID in the list (learned once, or from the file)
@@ -741,16 +741,16 @@ try:
         for _ in range(n_miss):
             rv_connect(["home"], [("", -50, R2_OURS)],
                        nets=[dict(n) for n in hid])
-            gl.wifi["home_aps"], gl.wifi["home_miss"] = aps, miss
-            gl.wifi_tick()               # the learning scan
-            aps = list(gl.wifi["home_aps"])
-            miss = gl.wifi.get("home_miss") or {}
+            gl._wf.wifi["home_aps"], gl._wf.wifi["home_miss"] = aps, miss
+            gl._wf.wifi_tick()               # the learning scan
+            aps = list(gl._wf.wifi["home_aps"])
+            miss = gl._wf.wifi.get("home_miss") or {}
             hist.append(R2_NEIGH in aps)
         rv_connect(["home"], [("", -50, R2_OURS), ("cafe", -70, R2_MESH)],
                    nets=[dict(n) for n in hid])
-        gl.wifi["home_aps"] = [R2_OURS, R2_MESH]
-        gl.wifi_tick()
-        vis = list(gl.wifi["home_aps"])
+        gl._wf.wifi["home_aps"] = [R2_OURS, R2_MESH]
+        gl._wf.wifi_tick()
+        vis = list(gl._wf.wifi["home_aps"])
         check("R2-1: a wrongly learned BSSID does not stick",
               hist == [True] * (n_miss - 1) + [False]
               and aps == [R2_OURS] and vis == [R2_OURS],
@@ -762,26 +762,26 @@ try:
         # it, it is learned too. An AP the IDF names with the hidden SSID
         # while connected is taken over a blank one that only fits
         w = rv_connect(["hot"], [("hot", -40)], nets=[dict(n) for n in hid])
-        on_hot = gl.wifi["ssid"] == "hot"
-        gl.wifi["home_aps"] = [R2_OURS]
+        on_hot = gl._wf.wifi["ssid"] == "hot"
+        gl._wf.wifi["home_aps"] = [R2_OURS]
         WLAN.scan_aps = [("", -52, R2_MESH), ("hot", -40)]
         WLAN.ok = {"home", "hot"}
         WLAN.connects = []
         gl.st["speed"] = None
-        gl.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
-        gl.wifi_tick()
+        gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
+        gl._wf.wifi_tick()
         roamed = [c[0] for c in WLAN.connects][:1] == ["home"]
-        r2_until(lambda: gl.wifi["state"] == "connected", 30, step=500)
-        gl.wifi_tick()                   # learning scan through the mesh node
-        via = list(gl.wifi["home_aps"])
-        gl._wifi_off(w, "sleep")
+        r2_until(lambda: gl._wf.wifi["state"] == "connected", 30, step=500)
+        gl._wf.wifi_tick()                   # learning scan through the mesh node
+        via = list(gl._wf.wifi["home_aps"])
+        gl._wf._wifi_off(w, "sleep")
         WLAN.scan_aps = [("", -45, R2_NEIGH)]
-        stranger = gl.home_in_range()
+        stranger = gl._wf.home_in_range()
         rv_connect(["home"], [("", -50, R2_OURS)],
                    nets=[dict(n) for n in hid])
         WLAN.scan_aps = [("home", -50, R2_MESH), ("", -48, R2_NEIGH)]
-        gl.wifi_tick()
-        named = list(gl.wifi["home_aps"])
+        gl._wf.wifi_tick()
+        named = list(gl._wf.wifi["home_aps"])
         check("R2-7: an unlearned node of the hidden home is enough to roam "
               "and is learned through its link", on_hot and roamed
               and via == [R2_MESH, R2_OURS] and stranger is False
@@ -790,23 +790,23 @@ try:
 
         # R2-14: a failed hidden roam never blames a learned BSSID of ours
         # (one failed try shut our own router out for an hour)
-        gl.wifi_reset()
-        gl.wifi["nets"] = [dict(n) for n in hid]
-        gl.wifi.update(home_aps=[R2_OURS], blank_rssi=-50,
+        gl._wf.wifi_reset()
+        gl._wf.wifi["nets"] = [dict(n) for n in hid]
+        gl._wf.wifi.update(home_aps=[R2_OURS], blank_rssi=-50,
                        blank_bssid=R2_OURS, roaming=True)
-        gl._mark_failed("home", "test")
-        ours_ok = gl.wifi["blank_bad"] == [] and gl._blank_home_ok()
+        gl._wf._mark_failed("home", "test")
+        ours_ok = gl._wf.wifi["blank_bad"] == [] and gl._wf._blank_home_ok()
         check("R2-14: a failed hidden roam does not blame a learned BSSID",
-              ours_ok, repr(gl.wifi["blank_bad"]))
+              ours_ok, repr(gl._wf.wifi["blank_bad"]))
 
         # R2-b: a blamed stranger's blank AP is skipped when the scan picks
         # the strongest one (it hid a weaker AP that may be ours)
-        gl.wifi_reset()
-        gl.wifi["nets"] = [dict(n) for n in hid]
-        gl.wifi["blank_bad"] = [(R2_NEIGH, gl._stamp())]
+        gl._wf.wifi_reset()
+        gl._wf.wifi["nets"] = [dict(n) for n in hid]
+        gl._wf.wifi["blank_bad"] = [(R2_NEIGH, gl._stamp())]
         WLAN.scan_aps = [("", -40, R2_NEIGH), ("", -60, R2_MESH)]
-        gl._scan_known(WLAN(0))
-        skip = (gl.wifi["blank_bssid"], gl._blank_home_ok())
+        gl._wf._scan_known(WLAN(0))
+        skip = (gl._wf.wifi["blank_bssid"], gl._wf._blank_home_ok())
         check("R2-b: a blamed blank AP is skipped for the strongest one",
               skip == (R2_MESH, True), repr(skip))
 
@@ -815,24 +815,24 @@ try:
         # round after a link loss, a wake or an arrival: the round count ran
         # on, so it waited for every UNLISTED_EVERY-th round (~38 min)
         w = rv_connect(["home"], [("home", -50)])
-        r0 = gl.wifi["rounds"]
+        r0 = gl._wf.wifi["rounds"]
         w._status = 0
         w._requested = False
         WLAN.ok = {"hot"}
         WLAN.scan_aps = [("neighbour", -60, b"\x09" * 6)]
         WLAN.connects = []
-        got = r2_until(lambda: gl.wifi["state"] == "connected", 60)
+        got = r2_until(lambda: gl._wf.wifi["state"] == "connected", 60)
         tried = [c[0] for c in WLAN.connects]
-        gl.wifi.update(state="not found", rounds=3)
-        gl.wifi_wake()
-        woke = gl.wifi["rounds"]
-        gl._wifi_off(w, "sleep")
-        gl.wifi.update(rounds=3, wake=True)
-        gl.wifi_tick()
-        slept = gl.wifi["rounds"]
+        gl._wf.wifi.update(state="not found", rounds=3)
+        gl._wf.wifi_wake()
+        woke = gl._wf.wifi["rounds"]
+        gl._wf._wifi_off(w, "sleep")
+        gl._wf.wifi.update(rounds=3, wake=True)
+        gl._wf.wifi_tick()
+        slept = gl._wf.wifi["rounds"]
         check("R2-10: the first round after a link loss / wake tries the "
               "unlisted networks", r0 % gl.UNLISTED_EVERY != 0 and got
-              and gl.wifi["ssid"] == "hot" and "hot" in tried and woke == 0
+              and gl._wf.wifi["ssid"] == "hot" and "hot" in tried and woke == 0
               and slept == 1, "%d %s %r %r %r" % (r0, got, tried, woke, slept))
 
         # R2-13: no GEO_URL/API_KEY ("no .env") with tracks waiting: away,
@@ -843,16 +843,16 @@ try:
         w = r2_boot("SSID=home\nWPA2=pw\n", [("home", -50)], ["home"])
         for _ in range(30):
             _clock[0] += 1000
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
             gl.upload_tick()
-        idle = (gl.up["state"], gl.wifi["state"])
+        idle = (gl.up["state"], gl._wf.wifi["state"])
         WLAN.ok, WLAN.scan_aps = set(), []
-        r0 = gl.wifi["rounds"]
+        r0 = gl._wf.wifi["rounds"]
         for _ in range(6 * 360):
             _clock[0] += 10000
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
             gl.upload_tick()
-        rounds = gl.wifi["rounds"] - r0
+        rounds = gl._wf.wifi["rounds"] - r0
         os.remove(os.path.join(rv_td, "20261031_110000.trk"))
         check("R2-13: 'no .env' with tracks waiting: no rounds while away",
               idle == ("no .env", "sleep") and rounds <= 1,
@@ -867,13 +867,13 @@ try:
         def r2_late_router(env_text, blank):
             r2_boot(env_text, [], [])
             gl.WEB, gl.PB_KEEPALIVE = True, 5000
-            r2_until(lambda: gl.wifi["state"] != "connecting", 60)
-            boot = gl.wifi["state"]
+            r2_until(lambda: gl._wf.wifi["state"] != "connecting", 60)
+            boot = gl._wf.wifi["state"]
             _clock[0] += 60000
             t0 = _clock[0]
             WLAN.ok = {"home"}
             WLAN.scan_aps = [("" if blank else "home", -50, R2_OURS)]
-            ok = r2_until(lambda: gl.wifi["state"] == "connected", 900,
+            ok = r2_until(lambda: gl._wf.wifi["state"] == "connected", 900,
                           pulse=True)
             return boot, ((_clock[0] - t0) // 1000 if ok else None)
         hid_env = "SSID=home\nWPA2=pw\nSSID_HIDDEN=1\n"
@@ -895,7 +895,7 @@ try:
         gl.WEB = False
         rv_connect(["home"], [("", -50, R2_OURS)],
                    nets=[dict(n) for n in hid])
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         try:
             with open(r2_haf) as f:
                 saved = f.read()
@@ -904,7 +904,7 @@ try:
         rv_connect(["home"], [("", -50, R2_MESH)],
                    nets=[dict(n) for n in hid])
         gl.free = lambda: gl.MIN_FREE - 1
-        gl.wifi_tick()
+        gl._wf.wifi_tick()
         gl.free = r2_saved[3]
         try:
             with open(r2_haf) as f:
@@ -915,12 +915,12 @@ try:
             f.write(b"zz\n515151\n\xff\xfe\xfd\nABCDEFabcdef\n515151515151\n"
                     b"515151515151\n")
         r2_boot(hid_env, [], [])
-        loaded = list(gl.wifi["home_aps"])
+        loaded = list(gl._wf.wifi["home_aps"])
         r2_boot("SSID=home\nWPA2=pw\n", [], [])
-        visible = list(gl.wifi["home_aps"])
+        visible = list(gl._wf.wifi["home_aps"])
         os.remove(r2_haf)
         r2_boot(hid_env, [], [])
-        none = list(gl.wifi["home_aps"])
+        none = list(gl._wf.wifi["home_aps"])
         check("R2-a: learned BSSIDs are kept in a file and read at boot",
               saved == "515151515151\n" and low == saved
               and loaded == [b"\xab\xcd\xef\xab\xcd\xef", R2_OURS]
@@ -955,22 +955,22 @@ try:
         WLAN.ok, WLAN.scan_aps = set(), []
         w._status = 5
         w._requested = True
-        real_br = gl._wifi_begin_round
+        real_br = gl._wf._wifi_begin_round
         n = [0]
 
         def counted(w):
             n[0] += 1
             return real_br(w)
-        gl._wifi_begin_round = counted
+        gl._wf._wifi_begin_round = counted
         try:
             for _ in range(secs):
                 _clock[0] += 1000
-                gl.wifi_tick()
+                gl._wf.wifi_tick()
                 if pulse:
-                    gl.keepalive_tick(_clock[0])
+                    gl._wf.keepalive_tick(_clock[0])
         finally:
-            gl._wifi_begin_round = real_br
-        return n[0], gl.wifi["state"]
+            gl._wf._wifi_begin_round = real_br
+        return n[0], gl._wf.wifi["state"]
 
     try:
         # WR3-1: a MemoryError in the learning scan's processing (bytes() of
@@ -979,7 +979,7 @@ try:
         gl.WEB = False
         w = rv_connect(["home"], [("", -55, b"\x41" * 6), ("hot", -40)],
                        nets=[dict(n) for n in hid_nets])
-        conn = gl.wifi["state"] == "connected" and gl.wifi["learn"]
+        conn = gl._wf.wifi["state"] == "connected" and gl._wf.wifi["learn"]
         wf_bytes0 = builtins.bytes
 
         def wf_bytes(*a):
@@ -989,20 +989,20 @@ try:
         wf_err = []
         gl.bytes = wf_bytes
         try:
-            gl.wifi_tick()
+            gl._wf.wifi_tick()
         except MemoryError as e:
             wf_err.append(("learn", repr(e)))
         finally:
             del gl.bytes
-        learn_after = (gl.wifi["learn"], gl.wifi["state"])
+        learn_after = (gl._wf.wifi["learn"], gl._wf.wifi["state"])
         gl.HOME_APS_FILE = os.path.join(rv_td, "wf_home_aps")
-        gl.wifi["home_aps"] = [b"\x41" * 6]
+        gl._wf.wifi["home_aps"] = [b"\x41" * 6]
 
         def wf_oom_open(*a, **k):
             raise MemoryError("memory allocation failed")
         builtins.open = wf_oom_open
         try:
-            gl._home_aps_save()
+            gl._wf._home_aps_save()
         except MemoryError as e:
             wf_err.append(("save", repr(e)))
         finally:
@@ -1018,10 +1018,10 @@ try:
         # hold and a multipath jump ended the home stay. On the link the
         # bar is SEEN_MIN_RSSI (the one a keep-alive scan wakes it at)
         w = rv_connect(["home"], [("home", -78)])
-        on78 = (gl.wifi["state"], gl.home_in_range(),
-                gl._home_veto(_clock[0], {}))
+        on78 = (gl._wf.wifi["state"], gl._wf.home_in_range(),
+                gl._wf._home_veto(_clock[0], {}))
         WLAN.scan_aps = [("home", -90)]
-        on90 = gl.home_in_range()
+        on90 = gl._wf.home_in_range()
         check("WR3-2: on the home link at -78 dBm home is in range (veto); "
               "at -90 it is not", on78 == ("connected", True, True)
               and on90 is False, "%r %r" % (on78, on90))
@@ -1034,7 +1034,7 @@ try:
         for ka in (5000, 0):
             gl.PB_KEEPALIVE = ka
             w = rv_connect(["hot"], [("hot", -50)])
-            on_hot = gl.wifi["ssid"] == "hot"
+            on_hot = gl._wf.wifi["ssid"] == "hot"
             wf3[ka] = (on_hot,) + wf_drop(w, 10 * 60)
         gl.PB_KEEPALIVE = 0
         w = rv_connect(["home"], [("home", -50)])
@@ -1120,16 +1120,16 @@ try:
                 "bssid": None, "ip": None}]
         w = rv_connect(["hid"], [("", -50, b"\x43" * 6)],
                        nets=[dict(n) for n in mix])
-        on_hid = gl.wifi["ssid"] == "hid" and gl.wifi["state"] == "connected"
-        gl.wifi["learn"] = False         # (several mesh nodes: none learned)
-        gl.wifi["home_aps"] = []
+        on_hid = gl._wf.wifi["ssid"] == "hid" and gl._wf.wifi["state"] == "connected"
+        gl._wf.wifi["learn"] = False         # (several mesh nodes: none learned)
+        gl._wf.wifi["home_aps"] = []
         hid_drop = wf_drop(w, 120)
         w = rv_connect(["home"], [("home", -50)], nets=[dict(n) for n in mix])
         vis_drop = wf_drop(w, 120)
         check("WR3-5: a dropped hidden home (BSSID unknown) searches on "
               "though a visible home is configured",
               on_hid and hid_drop[1] == "not found"
-              and gl.wifi["down_home"] is True and vis_drop[1] == "sleep",
+              and gl._wf.wifi["down_home"] is True and vis_drop[1] == "sleep",
               "%r %r %r" % (on_hid, hid_drop, vis_drop))
 
         # WR3-6: keep-alive scans stepped the rounds' empty-scan count: one
@@ -1137,16 +1137,16 @@ try:
         # every network tried) the second (a place without APs: nothing)
         gl.WEB, gl.PB_KEEPALIVE = False, 5000
         online(rv_td)
-        gl.wifi["nets"] = rv_nets()
-        gl.wifi["wlan"] = w = WLAN(0)
-        gl.wifi["state"] = "not found"
+        gl._wf.wifi["nets"] = rv_nets()
+        gl._wf.wifi["wlan"] = w = WLAN(0)
+        gl._wf.wifi["state"] = "not found"
         WLAN.scan_aps = []
-        gl.wifi["pb_at"] = _clock[0] - gl.PB_KEEPALIVE
-        gl.keepalive_tick(_clock[0])
-        pulsed = (gl.wifi["pb_scans"], gl.wifi["empty"])
-        gl.wifi["rounds"] = 1
+        gl._wf.wifi["pb_at"] = _clock[0] - gl.PB_KEEPALIVE
+        gl._wf.keepalive_tick(_clock[0])
+        pulsed = (gl._wf.wifi["pb_scans"], gl._wf.wifi["empty"])
+        gl._wf.wifi["rounds"] = 1
         w.active(True)
-        order = [c["ssid"] for c in gl._candidate_order(w)]
+        order = [c["ssid"] for c in gl._wf._candidate_order(w)]
         check("WR3-6: an empty keep-alive scan does not count as the "
               "round's empty scan", pulsed == (1, 0)
               and order == ["home", "hot"], "%r %r" % (pulsed, order))
@@ -1155,13 +1155,13 @@ try:
         # RAM, never read), saw_connecting, tries, pb_conn_at
         w = rv_connect(["home"], [("home", -50)])
         dead = [k for k in ("pw", "saw_connecting", "tries", "pb_conn_at")
-                if k in gl.wifi]
+                if k in gl._wf.wifi]
         r2_boot("SSID=home\nWPA2=pw-x\n", [("home", -50)], ["home"])
-        r2_until(lambda: gl.wifi["state"] == "connected", 30)
+        r2_until(lambda: gl._wf.wifi["state"] == "connected", 30)
         dead += [k for k in ("pw", "saw_connecting", "tries", "pb_conn_at")
-                 if k in gl.wifi]
+                 if k in gl._wf.wifi]
         check("WR3-7: no dead WiFi state (no password copy outside nets)",
-              gl.wifi["state"] == "connected" and dead == [], repr(dead))
+              gl._wf.wifi["state"] == "connected" and dead == [], repr(dead))
     finally:
         (gl.PB_KEEPALIVE, gl.HOME_APS_FILE, gl.DIAG, builtins.print,
          builtins.open) = wf_saved
@@ -1169,7 +1169,7 @@ try:
             del gl.bytes
 finally:
     gl.WEB, gl.WEB_AWAY, WLAN.scan_aps, WLAN.ok, gl.PB_KEEPALIVE = saved_rv
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
 
 
 # Logger / stays: findings 4, 5, 6, 12, 24 and the empty-file flush
@@ -1215,18 +1215,18 @@ sv_drift(150)
 active0 = sv_active()
 for _ in range(40 * 60):
     hb_fix(0, 0, nofix=True)
-gl.wifi.update(state="connected", home=True)
+gl._wf.wifi.update(state="connected", home=True)
 for _ in range(60):
     hb_fix(0, 0, nofix=True)
 check("L-5: away stay, home without a fix -> the stay ends",
       active0 and not sv_active(), "active=%s" % sv_active())
-gl.wifi.update(state="offline", home=False)
+gl._wf.wifi.update(state="offline", home=False)
 
 # L-5b: the home WiFi coming up just after a stay began (arriving home,
 # WiFi not yet connected) is no "home without a fix": the stay began
 # with a fix (it had none on record, read as none for STILL_GAP)
 sv_reset()
-gl.wifi["sleep_home"] = False            # (left over: not a home stay)
+gl._wf.wifi["sleep_home"] = False            # (left over: not a home stay)
 hrnd = random.Random(5)
 for _ in range(300):
     sv_fix(hrnd.uniform(-8, 8), hrnd.uniform(-8, 8), 1.0)
@@ -1234,7 +1234,7 @@ for _ in range(300):
         break
 active0, home0 = sv_active(), gl.log["still"]["home"]
 gl.st["valid"] = False                   # indoors: no usable second since
-gl.wifi.update(state="connected", home=True)
+gl._wf.wifi.update(state="connected", home=True)
 for _ in range(5):
     hb_fix(0, 0, nofix=True, speed=0.0)
 kept = sv_active()
@@ -1247,7 +1247,7 @@ check("L-5b: ... and STILL_GAP without a fix makes it a home stay (the fix "
       "lost at the door), not its end",
       sv_active() and gl.log["still"]["home"],
       "active=%s home=%s" % (sv_active(), gl.log["still"]["home"]))
-gl.wifi.update(state="offline", home=False)
+gl._wf.wifi.update(state="offline", home=False)
 
 # L-5c: 2026-11-28, Fehérvár: an away stay proven at the door (09:27:15Z),
 # the fix lost going in, the home WiFi up 2 min later (09:29:18Z): it ended
@@ -1262,7 +1262,7 @@ try:
     for pre in (60, gl.STILL_HOME_FIX // 1000 - 30,
                 gl.STILL_HOME_FIX // 1000 + 30):
         sv_reset()
-        gl.wifi["sleep_home"] = False
+        gl._wf.wifi["sleep_home"] = False
         hrnd = random.Random(7)
         for _ in range(300):
             sv_fix(hrnd.uniform(-8, 8), hrnd.uniform(-8, 8), 1.0)
@@ -1272,7 +1272,7 @@ try:
         gl.st["valid"] = False
         for _ in range(pre):             # indoors, the WiFi not up yet
             hb_fix(0, 0, nofix=True, speed=0.0)
-        gl.wifi.update(state="connected", home=True)
+        gl._wf.wifi.update(state="connected", home=True)
         n0 = len([l for l in sv_lines() if l.split(",")[2] == ""])
         for _ in range(2 * 3600 + 60):
             hb_fix(0, 0, nofix=True, speed=0.0)
@@ -1280,7 +1280,7 @@ try:
         _l5c.append((pre, a0, sv_active(), gl.log["still"]["home"], beats))
 finally:
     gl.HOME_HEARTBEAT = _l5c_hh
-    gl.wifi.update(state="offline", home=False)
+    gl._wf.wifi.update(state="offline", home=False)
 check("L-5c: the fix lost at the door, home WiFi 1 or 4.5 min later: a home "
       "stay, an anchor point an hour without a fix",
       [r[1:] for r in _l5c[:2]] == [(True, True, True, 2)] * 2, _l5c)
@@ -1304,8 +1304,8 @@ check("L-5c: ... the last fix 5.5 min before the home WiFi: the stay ends, "
 # (50 m in a home, 100 m out none), and a position counts only for the home
 # network it was learned on: a second home 5.5 km from the one learned, its
 # own never learned (a garage, no fix indoors), ended every stay there
-_l5d_saved = (gl.HOME_HEARTBEAT, gl.home_in_range,
-              getattr(gl, "HOME_POS_FILE", None), gl._wifi_make, gl.CPU_MHZ,
+_l5d_saved = (gl.HOME_HEARTBEAT, gl._wf.home_in_range,
+              getattr(gl, "HOME_POS_FILE", None), gl._wf._wifi_make, gl.CPU_MHZ,
               gl.CPU_MHZ_UPLOAD, gl.DEVICE_ID, gl.HOSTNAME)
 _l5d_dir = tempfile.mkdtemp(prefix="gpxlog-l5d-")
 _l5d_sec = None
@@ -1335,7 +1335,7 @@ def _l5d_anchor_m():
 try:
     gl.HOME_HEARTBEAT = 3600000
     gl.HOME_POS_FILE = _l5d_hp
-    gl._wifi_make = lambda: None         # (wifi_start: no radio)
+    gl._wf._wifi_make = lambda: None         # (wifi_start: no radio)
     for kind in ("learned", "new board", "door", "late", "near", "out",
                  "other home", "same ssid"):
         r = _l5d[kind] = {}
@@ -1345,8 +1345,8 @@ try:
         if os.path.exists(_l5d_hp):
             os.remove(_l5d_hp)
         sv_reset(home=kind == "learned")
-        gl.wifi["sleep_home"] = False
-        gl.wifi["ssid"] = "h"            # (the home network up: wifi_start's)
+        gl._wf.wifi["sleep_home"] = False
+        gl._wf.wifi["ssid"] = "h"            # (the home network up: wifi_start's)
         if kind in ("learned", "late"):
             # a home stay with fixes, on the home link: its place learned;
             # late: proven away (the WiFi down), the home link up after it,
@@ -1354,7 +1354,7 @@ try:
             r["home"] = _l5d_stay(0, 11) and gl.log["still"]["home"] == (kind == "learned")
             if kind == "late":
                 r["unlearned"] = not os.path.exists(_l5d_hp)
-                gl.wifi.update(state="connected", home=True)
+                gl._wf.wifi.update(state="connected", home=True)
             _l5d_stay(0, 12, 60, False)
             r["home"] = r["home"] and gl.log["still"]["home"]
             if os.path.exists(_l5d_hp):
@@ -1364,19 +1364,19 @@ try:
                                   if len(f_) > 2 else None)
                                  for f_ in (x.split() for x in
                                             f.read().splitlines())]
-            gl.wifi_reset()              # the reboot, as run() does it
-            gl.wifi_start({"SSID": "h", "WPA2": "pw", "SSID_HOME": "1"})
-            r["loaded"] = gl.wifi.get("home_pos") == r.get("file")
-            gl.wifi.update(state="offline", home=False)
+            gl._wf.wifi_reset()              # the reboot, as run() does it
+            gl._wf.wifi_start({"SSID": "h", "WPA2": "pw", "SSID_HOME": "1"})
+            r["loaded"] = gl._wf.wifi.get("home_pos") == r.get("file")
+            gl._wf.wifi.update(state="offline", home=False)
             for i in range(1, 221):      # out 2.2 km, the WiFi gone
                 sv_fix(i * 10.0, 0, 10.0)
             r["left"] = not sv_active()
         elif kind == "other home":       # (another home network's place)
-            gl.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h2")]
+            gl._wf.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h2")]
         elif kind == "same ssid":        # (this one's, 5.5 km away)
-            gl.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h")]
+            gl._wf.wifi["home_pos"] = [(47.5 + 5500 * M_LAT, 19.0, "h")]
         elif door:
-            gl.wifi["home_pos"] = [(47.5, 19.0, "h")]
+            gl._wf.wifi["home_pos"] = [(47.5, 19.0, "h")]
         east = {"door": 0, "other home": 0, "same ssid": 0,
                 "near": gl.HOME_POS_NEAR - 50,
                 "out": gl.HOME_POS_NEAR + 100}.get(kind, 2200)
@@ -1384,8 +1384,8 @@ try:
         gl.st["valid"] = False
         for _ in range(60 if door else 120):
             hb_fix(0, 0, nofix=True, speed=0.0)
-        gl.wifi.update(state="connected", home=True)
-        gl.home_in_range = lambda fx=None: True
+        gl._wf.wifi.update(state="connected", home=True)
+        gl._wf.home_in_range = lambda fx=None: True
         n0 = _l5d_far()
         b0 = len([l for l in sv_lines() if l.split(",")[2] == ""])
         for _ in range(2 * 3600 + 60 if kind != "new board" else 600):
@@ -1400,8 +1400,8 @@ try:
         m = _l5d_anchor_m()
         r["at"] = (sv_active() and gl.log["still"]["home"]
                    and m is not None and m < 50)
-        gl.home_in_range = _l5d_saved[1]
-        gl.wifi.update(state="offline", home=False)
+        gl._wf.home_in_range = _l5d_saved[1]
+        gl._wf.wifi.update(state="offline", home=False)
         n1 = len(sv_lines())
         for i in range(1, 301):          # and off north, 3 km
             sv_fix(0, i * 10.0, 10.0)
@@ -1410,12 +1410,12 @@ try:
                         if sv_m(l) > 500 and float(l.split(",")[0]) > 47.5
                         + 400 * M_LAT])
 finally:
-    (gl.HOME_HEARTBEAT, gl.home_in_range, gl.HOME_POS_FILE, gl._wifi_make,
+    (gl.HOME_HEARTBEAT, gl._wf.home_in_range, gl.HOME_POS_FILE, gl._wf._wifi_make,
      gl.CPU_MHZ, gl.CPU_MHZ_UPLOAD, gl.DEVICE_ID, gl.HOSTNAME) = _l5d_saved
     gl._set_freq(gl.CPU_MHZ)
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
-    gl.wifi.update(state="offline", home=False)
+    gl._wf.wifi.update(state="offline", home=False)
     shutil.rmtree(_l5d_dir, ignore_errors=True)
     if _l5d_sec is not None:
         rv_sec[0] = _l5d_sec
@@ -1481,15 +1481,15 @@ check("L-5d: a second home on the same SSID (or the router moved) is told apart 
 # place then dropped the home in use every night (the door flip without a
 # fix gone there until a fixed home stay learned it again). The load reads
 # HOME_POS_MAX at most
-_hb_saved = (gl.HOME_POS_FILE, gl._home_pos_save, list(gl.wifi.get("home_pos") or []),
-             gl.wifi.get("ssid"), gl.free)
+_hb_saved = (gl.HOME_POS_FILE, gl._wf._home_pos_save, list(gl._wf.wifi.get("home_pos") or []),
+             gl._wf.wifi.get("ssid"), gl.free)
 _hb = {}
 _hb_dir = tempfile.mkdtemp(prefix="gpxlog-hpbook-")
 
 
 def _hb_learn(north, ssid="h", east=0.0):
-    gl.wifi["ssid"] = ssid
-    gl._home_pos_learn({"anchor": (47.5 + north * M_LAT, 19.0 + east * M_LON),
+    gl._wf.wifi["ssid"] = ssid
+    gl._wf._home_pos_learn({"anchor": (47.5 + north * M_LAT, 19.0 + east * M_LON),
                         "hp": False})
 
 
@@ -1502,38 +1502,38 @@ def _hb_file():
 try:
     gl.HOME_POS_FILE = os.path.join(_hb_dir, "home_pos")
     gl.free = lambda: None
-    gl.wifi["home_pos"] = []
-    gl._home_pos_ro[0] = False
+    gl._wf.wifi["home_pos"] = []
+    gl._wf._home_pos_ro[0] = False
     _hb_saves = []
-    gl._home_pos_save = lambda: (_hb_saves.append(1), _hb_saved[1]())
+    gl._wf._home_pos_save = lambda: (_hb_saves.append(1), _hb_saved[1]())
     for i_ in range(5):                  # 5 places 1 km apart
         _hb_learn(1000 * i_)
     _hb["five"] = (_hb_file(), len(_hb_saves))
     _hb_learn(2000 + gl.HOME_POS_NEAR - 100)   # the third again, 200 m off
     _hb["again"] = (_hb_file(), len(_hb_saves))
     _hb_learn(2000 - 100, east=50)       # ... and again, first already
-    _hb["first"] = (_hb_file(), len(_hb_saves), len(gl.wifi["home_pos"]))
+    _hb["first"] = (_hb_file(), len(_hb_saves), len(gl._wf.wifi["home_pos"]))
     _hb_learn(2000, ssid="h2")           # the same place, another network
-    _hb["net"] = (_hb_file(), round(gl._home_pos_m((47.5 + 4000 * M_LAT, 19.0), "h2")),
-                  gl._home_pos_m((47.5 + 2000 * M_LAT, 19.0), "h3"),
-                  round(gl._home_pos_m((47.5 + 3500 * M_LAT, 19.0), "h")))
-    _hb["reboot"] = [(round(a_, 6), round(b_, 6), c_) for a_, b_, c_ in gl.wifi["home_pos"]]
-    gl._home_pos_load()
+    _hb["net"] = (_hb_file(), round(gl._wf._home_pos_m((47.5 + 4000 * M_LAT, 19.0), "h2")),
+                  gl._wf._home_pos_m((47.5 + 2000 * M_LAT, 19.0), "h3"),
+                  round(gl._wf._home_pos_m((47.5 + 3500 * M_LAT, 19.0), "h")))
+    _hb["reboot"] = [(round(a_, 6), round(b_, 6), c_) for a_, b_, c_ in gl._wf.wifi["home_pos"]]
+    gl._wf._home_pos_load()
     _hb["reboot"] = _hb["reboot"] == [(round(a_, 6), round(b_, 6), c_)
-                                      for a_, b_, c_ in gl.wifi["home_pos"]]
+                                      for a_, b_, c_ in gl._wf.wifi["home_pos"]]
     with open(gl.HOME_POS_FILE, "w") as f:
         for i_ in range(6):
             f.write("%.6f 19.000000 68\n" % (47.5 + i_ * 0.01))
-    gl._home_pos_load()
-    _hb["six"] = [round((p_[0] - 47.5) * 100) for p_ in gl.wifi["home_pos"]]
+    gl._wf._home_pos_load()
+    _hb["six"] = [round((p_[0] - 47.5) * 100) for p_ in gl._wf.wifi["home_pos"]]
 except Exception as e_:
     _hb["bug"] = repr(e_)
     import traceback
     traceback.print_exc()
 finally:
-    (gl.HOME_POS_FILE, gl._home_pos_save, gl.wifi["home_pos"], gl.wifi["ssid"],
+    (gl.HOME_POS_FILE, gl._wf._home_pos_save, gl._wf.wifi["home_pos"], gl._wf.wifi["ssid"],
      gl.free) = _hb_saved
-    gl._home_pos_ro[0] = False
+    gl._wf._home_pos_ro[0] = False
     shutil.rmtree(_hb_dir, ignore_errors=True)
 check("HOME-POS-BOOK: 5 home places 1 km apart: the file the newest first, "
       "HOME_POS_MAX of them, the oldest dropped, one write each",
@@ -2151,7 +2151,7 @@ for fn_ in (lambda: gl.read_pos(u1_p), gl.count_points, gl.up_reset):
         u1_res.append(type(e).__name__)
 u1_left = gl.up.get("left")
 gl.up["url"], gl.up["key"] = "https://d.example", "k"
-gl.wifi["state"] = "connected"
+gl._wf.wifi["state"] = "connected"
 _posts[:] = []
 try:
     pump()
@@ -2190,7 +2190,7 @@ hn_saved = (gl.idf_heap, gl._idf_info, gl.gc.mem_free)
 gl.idf_heap = lambda: (30, 20)
 gl._idf_info = lambda: (30 * 1024, 20 * 1024)
 gl.gc.mem_free = lambda: 20 * 1024 + 2000
-gl.wifi["home"] = True
+gl._wf.wifi["home"] = True
 _resets[:] = []
 try:
     for _ in range(3):
@@ -2201,7 +2201,7 @@ try:
         _clock[0] += gl.LOWIDF_WAIT
 finally:
     gl.idf_heap, gl._idf_info, gl.gc.mem_free = hn_saved
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
 check("HTTP-NOGATE: plain http posts with low IDF and Python heaps, no reboot",
       len(_posts) == 2 and not _resets and not os.path.exists(hn_p),
       "posts %d resets %d state %s" % (len(_posts), len(_resets),

@@ -92,9 +92,9 @@ gl.WEB_DEADLINE = 1                     # s, short for the test
 gl.WEB_TIMEOUT = 0.4
 gl._rcv.reset()
 gl.log_reset()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.up_reset()
-gl.wifi.update(state="connected", ip="127.0.0.1", home=True)
+gl._wf.wifi.update(state="connected", ip="127.0.0.1", home=True)
 f = open(gl.WEB_PAGE, "rb")
 page = f.read()
 f.close()

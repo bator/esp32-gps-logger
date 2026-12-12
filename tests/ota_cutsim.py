@@ -263,7 +263,7 @@ def ram_reset():
     gl.ota.clear()
     gl.ota.update(at=None, state="idle", boot_at=gl._stamp(), pend=None, pend_at=None, wifi_seen=False)
     gl.log_reset()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
 
 def one_boot(cause):
     """bootloader, gps_boot.unshadow, ota_boot; -> ('reset'|'run', fw, imported-module-present)"""
@@ -284,7 +284,7 @@ def one_boot(cause):
     return "run", fw, shadowed
 
 def run_pending(wifi_ok, ticks=200):
-    gl.wifi["state"] = "connected" if wifi_ok else "not found"
+    gl._wf.wifi["state"] = "connected" if wifi_ok else "not found"
     if MODE == "crash" and gl.FW_BUILD == 200:
         # the new build crashes: run()'s crash branch, then its reset
         gl._ota_mark("crash")

@@ -694,12 +694,12 @@ def _install_mocks():
 diag_dir = tempfile.mkdtemp(prefix="diaglog-")
 
 
-_SPLIT = ("gps_route", "gps_battery")    # the logger's parts that bind it (L)
+_SPLIT = ("gps_route", "gps_battery", "gps_wifi")    # the logger's parts that bind it (L)
 
 
 def _logger_copy(name):
     """Another copy of gps_logger.py as module name, with its own
-    gps_route and gps_battery, bound to it as gl's is to gl (one shared route module would
+    gps_route, gps_battery and gps_wifi, bound to it as gl's is to gl (one shared route module would
     follow whichever copy bound it last). The copy is in sys.modules only
     while it runs its import: gps_logger binds its route with
     sys.modules[__name__]. Its receiver: the caller's (_heltec_logger)."""
@@ -758,8 +758,14 @@ import gps_clock as _gck               # (its Stamp state: _gck._up)
 
 
 def _own(m, k):
-    """The module that holds name k for logger m: the logger or its receiver."""
-    return m if k in m.__dict__ else m._rcv
+    """The module that holds name k for logger m: the logger, or the part
+    of it that has it (its receiver, WiFi, battery)."""
+    if k in m.__dict__:
+        return m
+    for p in (m._wf, m._bat, m._rcv):
+        if k in p.__dict__:
+            return p
+    return m._rcv
 
 
 def _ota_at(t):
@@ -964,10 +970,10 @@ def online(tmpdir):
     except OSError:
         pass
     gl.log_reset()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
-    gl.wifi["state"] = "connected"
-    gl.wifi["ssid"] = "home"
+    gl._wf.wifi["state"] = "connected"
+    gl._wf.wifi["ssid"] = "home"
     gl.up["url"] = "https://dawarich.example.com"
     gl.up["key"] = "secret-key"
     gl.up["state"] = "idle"
@@ -1027,7 +1033,7 @@ def locations():
 
 gl = _reload_logger()
 gl.st.update(rx=None, valid=False, fixtype=None, quality=None)
-gl.wifi.update(state="off", ssid=None)
+gl._wf.wifi.update(state="off", ssid=None)
 gl.log.update(online=False)
 gl.up.update(left=0)
 
