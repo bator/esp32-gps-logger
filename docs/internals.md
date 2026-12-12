@@ -7,6 +7,7 @@
 - [Stays](#stays)
 - [WiFi](#wifi)
 - [Upload](#upload)
+- [Idle sleep](#idle-sleep)
 - [Watchdog and recovery](#watchdog-and-recovery)
 
 ## GPS
@@ -631,6 +632,56 @@ home.
   heap, so the diag, the page and the upload line subtract it to the byte
   (`mem`, `heap`), and `heap grew in <step>` names the upload step during
   which the heap grew.
+
+## Idle sleep
+
+`gps_battery.py` (`_sl_*`, beside the battery cutoff's sleep), called from
+the loop as `sleep_tick`.
+
+- **When.** A stay as the display counts one (`sl["active"]`, or the home
+  network up and no usable fix for `STILL_GAP`) `SLEEP_AFTER` old, looked at
+  every 5 s; or the USER button down on every pass for `SLEEP_HOLD` (a pass
+  more than a second after the last read, a blocked POST, starts the count
+  again; a refused hold counts again only after a release). Never before
+  `BOOT_OK_MS`, with `ota["pend"]` set (the deep sleep's wake is a reset: the
+  bootloader rolls a pending image back) or an update being fetched; the
+  idle one not on a USB host's SOFs (`_usb_host`). On WiFi the open track is
+  closed and the sleep waits while `pending()` lists files, `SLEEP_UP_WAIT`
+  at most.
+- **Going.** The display dark, the button's release waited for (held, ext0
+  would wake it at once; `SLEEP_RELEASE` more is a stuck button: no sleep),
+  `esp32.wake_on_ext0(Pin(0), WAKEUP_ALL_LOW)` first (it raising is no
+  sleep: nothing would wake it but the reset button). Then what the cutoff
+  does (`_run_end`: the held stay drift let go, the track closed, a status
+  line), `/sleep` written, the radio and the display off, `idle` in RTC
+  memory's line after the boot-fail count, the SX1262 to `SetSleep` over a
+  SoftSPI with NSS held high, GPIO2 (the divider) and Vext held low, and
+  `machine.deepsleep()` without a timer. GPIO0 is a strapping pin, but a
+  deep sleep's wake latches no straps (a core reset, not a chip reset), so a
+  held button wakes it, not the download mode. The pull on GPIO0 in the
+  sleep is the board's: MicroPython 1.29 sets no RTC pull for ext0 (ESP-IDF
+  wants `rtc_gpio_pullup_en`), so a wake by the button rests on the board's
+  own pull-up on that pin (as the boot button's; Meshtastic wakes this board
+  from GPIO0 the same way). Not tried on the board yet: the reset button
+  always wakes it.
+- **The wake.** The `idle` mark keeps `_woke()` false: the boot is a
+  reset's, the GNSS on at the import, the battery check at the cutoff's line
+  (`_vbat_boot`), not a wake's 0.5 V over it; `_diag_boot` takes the mark off.
+  The held pins are let go where they are set (`_vext_on`, the divider at
+  the import: `hold=False`; a held pin takes no value). `_sl_boot` reads
+  `/sleep`; on the button's wake, with the board clock set before the sleep,
+  it keeps the wake's UTC by the board clock (`_sl_est`).
+- **The gap.** The wake's UTC is the time now less the uptime: by a fix's
+  clock (`log["clock"]`), else NTP's (`_ntp[0]`), else after
+  `SLEEP_CLOCK_WAIT` the board clock's estimate. Its anchor points
+  (`lat,lon,,,time`, as `_still_heartbeat` writes them) every `SLEEP_GHOST`
+  from the sleep's start, `SLEEP_GHOST_MAX` at most, go into a `#TRK1` text
+  track of their own, written as `.trk.tmp` and renamed (the upload never
+  takes half of it), named after the first point (the next second while a
+  track of that name is there): uploaded oldest first, before the run's own
+  tracks. A fill that fails (the flash under `MIN_FREE` for it) keeps
+  `/sleep` and tries again a minute on. A sleep before the gap was filled
+  keeps its start.
 
 ## Watchdog and recovery
 

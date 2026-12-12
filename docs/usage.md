@@ -3,6 +3,7 @@
 [← README](../README.md)
 
 - [Boot bypass](#boot-bypass)
+- [Sleep](#sleep)
 - [Getting tracks](#getting-tracks)
 - [Diagnostic log](#diagnostic-log)
 - [Status page](#status-page)
@@ -116,6 +117,38 @@ at the REPL stops it, and the boot bypass skips all of it. A plain firmware
 catches while an OTA image is pending (it cannot even import) is marked
 as that build's crash, as the logger's own crash branch does.
 
+## Sleep
+
+After an hour of a stay (`SLEEP_AFTER` in `.env`; the GPS says the board
+has not moved, or it is on the home network without a usable fix, as the
+display counts one), or when the **USER button is held for 8 s**, the board
+deep-sleeps: the display goes dark at once, it waits for the button to be
+let go, closes the track (on WiFi it first uploads what waits, 10 minutes at
+most), writes the time and place it fell asleep to `/sleep`, and turns the
+GNSS, the display, the battery's divider and the unused LoRa radio off. A tap
+still only lights the display; nothing else uses a long press.
+
+- **Waking:** press the USER button (a deep sleep's wake, not the download
+  mode even when held) or the reset button (a power-on). The logger then
+  starts as after any boot: the receiver needs its ~3 minutes to a fix, as
+  after a power cycle.
+- **The gap:** once a fix (or NTP on WiFi) tells the time, the time asleep
+  goes up to Dawarich as an anchor point every 10 minutes at the place it
+  slept (a track file of its own, uploaded like any other, the first
+  10 minutes after the start, none at the wake; at most 7 days of it). After
+  the USER button's wake without a fix or NTP in 15 minutes the board clock,
+  which ran on through the sleep, gives the time (minutes off after a day,
+  estimated); after the reset button there is none, so it waits for a fix or
+  NTP. A board carried elsewhere while asleep still gets its points at the
+  place it fell asleep: nothing tells when it moved.
+- **Not:** on a computer's USB (`sleep kept: on USB`), in the first minute
+  after a boot, or with an update pending its check (the wake would roll it
+  back: `sleep button: not now, update pending`). A button held 30 s past the
+  8 s is stuck: no sleep (`… the button stays down, not sleeping`).
+- **Draw:** about 15-30 µA asleep (estimated, not measured: the ESP32-S3
+  ~8 µA with the button's pad on, Heltec gives 13 µA for the board with the
+  GNSS off and the radio asleep), against ~166 mA running.
+
 ## Getting tracks
 
 They live in `/gpx/`. With the boot bypass held:
@@ -226,6 +259,10 @@ want it to be that token (`-H 'X-GPS: <token>'`; the page takes it from
 | `boot cause N` | Why the chip started (`machine.reset_cause()` of MicroPython 1.29): 1 power-on (also a brownout, or a power bank switching back on), 2 hard reset (the logger's own reset after a crash or for TLS memory, `mpremote reset`, a panic), 3 watchdog, 4 deep sleep, 5 soft reset (Ctrl-D), 0 other (e.g. a reset over USB-JTAG). 4 is the battery cutoff's sleep: the wake that found the cell charged again (or on the charger), and then the line ends `cut V wakes N last V`: the voltage at the cut (or the last reading of the brownout's boot that slept, which may be over the cutoff), the wakes since that were still low (they write nothing) and the last one's voltage (no `last` when the first wake started), then `brownouts N` when brownout boots slept since (a power-on whose chip's own reset cause, `RESET_STATE_REG`, is not its power-on: they write nothing). A power-on after a cut says it too while RTC memory kept it (the reset button). `brownout V` after `mem` (before any `cut`): this power-on was a brownout that went on (`RESET_STATE_REG`), V its first battery reading, the GNSS off (no V without one) |
 | `battery empty V, sleeping` | The battery (a spread up to 0.5 V) read under `VBAT_CUTOFF` (3.0 V) twice in a row, 5 s apart: the track was closed (a status line first, as before a reboot), the GNSS's rail turned off, and the board sleeps, waking after 10 min to measure again before anything else, without writing, the GNSS off, then twice as long each time up to 1 h (`VBAT_WAKE_MAX`); it starts again once the cell reads 0.5 V over the cutoff, or 4.0 V, whichever is lower (`VBAT_RESUME_MAX`: a full cell at rest on USB reads 4.06 V and up), or 0.1 V over the wake before (`VBAT_WAKE_LIFT`: the charger; never under the cutoff + 30 mV, and the running cutoff then waits while the cell stays 30 mV over that wake) (`at boot`: a power-on or a reset under the cutoff, nothing else written; a brownout's boot not even that, see `boot cause`; before the sleep the display shows an empty battery, running for 3 s at full light, `VBAT_SIGN`, at a power-on or a reset's boot for 1 s at the display's 30 %, `VBAT_SIGN_BOOT`; not on a wake). `, close failed, N lines lost`: the last write of the track failed (the flash full, a bad block; `close failed <error>` when it raised), the N lines still in RAM are lost in the sleep; the file keeps what was written before. `, hold release failed <error>`: dropping the drift at home raised (a held line it could not read); the held lines were written all the same, drift included. What a stay still being proven held in RAM is written first, as 10 min without a fix lets it go (at home the drift within 50 m of the last fix dropped, `stay drift dropped N lines at home`): the run ends there, and it was the trip's last seconds too |
 | `battery empty V, on USB, not sleeping` | Under `VBAT_CUTOFF` a USB host is on the socket: its SOF frame number (the USB Serial/JTAG's, `USB_FRAME_REG`, read through `machine.mem32`, not tried on the board yet) moved, so it is on the computer's power and the cell is being charged (precharged from 2.8 V it reads 2.8-2.95 V, a battery's spread), and the board goes on (once a run of low measurements; it sleeps at the next one once the host is gone). `charging`: after a power-on that started on the cell's rise (`battery empty V -> V V at boot, charging, not sleeping`: the second measurement over 30 mV, `VBAT_BOOT_RISE`, above the first) the cell stays above the first one + 30 mV; back down it sleeps, and once the cell read 30 mV over the cutoff the wait is over: the next fall under the line is the cell's (it kept the board up near the knee before). That first one is kept in RTC memory through a reset while it runs (an OTA install, a memory reboot, a crash, the watchdog; not a power-on): the boot after it starts while the cell is still 30 mV over it (`battery empty V at boot, charging since V V, not sleeping`), where a steady charge's two measurements would not rise. After a wake that started 0.1 V over the wake before (the charger) the same, from that wake's reading. `at boot`: the boot's own line, a wake's too (it then goes on as a boot). A wall charger sends no SOF: there only the rise, or the wakes |
+| `sleep idle after T still, gap S LAT LON CLOCK why` / `sleep button, gap …` | The idle sleep began: after T of a stay, or the USER button held 8 s; the track closed first (`, close failed, N lines lost` and `, hold release failed …` as the battery's line). `gap` is what `/sleep` keeps: UTC seconds since 2020 (-1 unknown), the place (`-` none: no fix this run), the board clock (-1 unset), why; `gap kept`: the gap of a sleep before was not filled yet (no time since its wake) and goes on from its start |
+| `sleep woke: button[, T asleep by the board clock]` / `sleep woke: reset` / `sleep woke: boot N` | The boot after the idle sleep: the USER button's wake (with the board clock's time asleep, when it was set before), a power-on (the reset button, or the cell run down and charged), another reset (its cause) |
+| `sleep gap TIME T: N points (gps\|ntp\|board clock)` | The gap's anchor points written (from TIME, T long), by whose time; `, no place`: none, no fix before the sleep |
+| `sleep kept: on USB` / `sleep idle\|button: not now, booting\|update pending\|update` / `sleep …: no button wake …, not sleeping` / `sleep button: the button stays down, not sleeping` | No sleep: a USB host (once a stay), the boot's first minute, an update pending its check or being fetched, no ext0 wake to be had, a stuck button. An idle one is tried again an hour on |
 | `battery jump up\|down N mV, V V, samples again[, time left held\|, hold ended]` / `battery rise N mV, V V, time left held` / `battery hold ended: N mV, under N mV where the lift began` / `battery hold ended after 60 min` / `battery off the top V V, samples again[, hold ended]` / `battery none[, read failed], samples again[, hold ended]` / `battery knee V V, a jump down N mV kept: the cell's fall` | Why `vbat_left_s` went or came back (before, only V and its spread were in the log): a jump of the samples (over 45 mV, twice in a row: the charger put on, up, which holds the time left back, or taken off), a rise of 35 mV over 5 samples (`VBAT_RISE_MV`) that set the hold, the hold's end (under where its lift began, or its hour over), the history started again off the top (leaving 99 %) or without a battery (`read failed`: the ADC failed twice in a row, `bug vbat` in the log; one failed read keeps the measurement before), and a jump down under 10 % let go (`VBAT_KNEE`: the cell's own fall, the time left goes on). V is the sample's per cent back on `VBAT_OCV`, not the reading (that is the status line's `vbat`). Only on a change, one line of a kind (its second word) per 10 min (`VBAT_SAY_GAP`), the ones in between counted as `(+N more)` in the next: off the top on USB at rest can flap a sample in two (up to a line per 10 min there, 70-90 a day). One counted with none of its kind after it is written once its 10 min are over, or once another kind's are, or before the next line, a deliberate reset or the cutoff's sleep, so it is not lost. A line that turns the hold from what the last one said (`time left held` / `hold ended`) is always written: the last line is the state (a top-up of 6 min wrote its plug-in only). The measured full discharge writes 3 (off the top, the first knee, its last 10 min later with the ones between counted) |
 | `prev_up` | On the boot line: how long the run before lasted, in seconds, from its last lines (to within a minute; exact before a deliberate reset, which writes a status line first: a memory reboot, an OTA install or rollback, the battery cutoff's sleep; `0` = under a minute, `-` = no log, or more than 40 event lines after its last status line). `/diag.1` only when the whole of `/diag.log` has no status, crash or boot line (just rotated) |
 | `up` | Seconds since boot (summed from tick differences, so it does not wrap after 12.4 days) |

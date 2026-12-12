@@ -2308,6 +2308,7 @@ def _heltec_logger():
     m.LOWIDF_MARK = os.path.join(diag_dir, "lowidf-h")
     m.HIST_DIR = os.path.join(diag_dir, "hist-h")
     m.HOME_APS_FILE = None
+    m.SLEEP_FILE = os.path.join(diag_dir, "sleep-h")
     m.WEB = False
     return m
 

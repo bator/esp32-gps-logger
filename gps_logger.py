@@ -91,10 +91,22 @@ def _cause():
     except Exception:
         return None
 
+def _idle_woke():
+    """Whether RTC memory's line after the boot-fail count's is the idle
+    sleep's mark ("idle", gps_battery._sl_go): read here, not through
+    gps_battery, as the import asks before it is bound. Never raises."""
+    try:
+        m = machine.RTC().memory().split(b"\x00", 1)[0].split(b"\n", 1)
+        return len(m) == 2 and m[1].split()[:1] == [b"idle"]
+    except Exception:
+        return False
+
 def _woke():
-    """Whether this boot is a wake from deep sleep (the battery cutoff's:
-    _vbat_sleep is the logger's only one)."""
-    return _cause() == getattr(machine, "DEEPSLEEP_RESET", -1)
+    """Whether this boot is a wake from the battery cutoff's deep sleep
+    (_vbat_sleep), not the idle sleep's (_idle_woke: that one boots as a
+    reset does, the battery check at the cutoff's line, the GNSS on)."""
+    return (_cause() == getattr(machine, "DEEPSLEEP_RESET", -1)
+            and not _idle_woke())
 
 def _vext_on():
     """The GNSS's rail on, its hold released."""
@@ -417,7 +429,44 @@ VBAT_SIGN_BOOT = 1000                    # ms of it at a boot's (a power-on
                                          # 42 boots in a minute); 3 s at full
                                          # light kept it awake about three
                                          # times as long there (estimated)
-Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1)
+Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1, hold=False)   # (the idle sleep held
+                                         # it off: a held pin takes no value)
+
+# The idle sleep (gps_battery: _sl_*): after SLEEP_AFTER s of a stay (the
+# display's: the GPS says it has not moved, or at home without a usable fix)
+# or the USER button held SLEEP_HOLD ms, deep sleep until the USER button
+# (ext0, GPIO0 low) or the reset button. The GNSS, the TFT (Vext), the
+# battery's divider and the SX1262 (on the board, never used: ~0.6 mA in
+# its standby, the cold sleep 160 nA) are off through it. The start time and
+# place go into SLEEP_FILE (flash: a reset button's power-on may not keep RTC
+# memory); on the wake the gap gets an anchor point every SLEEP_GHOST s at
+# that place (a track file of its own), once a fix or NTP tells the time.
+SLEEP_AFTER = 3600                       # s of a stay to the sleep (.env
+                                         # SLEEP_AFTER, 0 off: the button only)
+SLEEP_AFTER_MAX = 86400
+SLEEP_HOLD = 8000                        # ms the USER button held: sleep now
+                                         # (a tap lights the TFT, TFT_WAKE)
+SLEEP_RELEASE = 30000                    # ms it may stay held after that: the
+                                         # sleep waits for its release (held, the
+                                         # ext0 wake fires at once); longer is
+                                         # a stuck button, no sleep
+SLEEP_UP_WAIT = 600                      # s the sleep waits, on WiFi, for what
+                                         # is still to upload (the track closed)
+SLEEP_GHOST = 600                        # s between the gap's anchor points
+SLEEP_GHOST_MAX = 7 * 86400              # s of the gap they fill at most (a
+                                         # cell that died asleep, charged a
+                                         # month later: not a month of points)
+SLEEP_CLOCK_WAIT = 900                   # s after the button's wake that the
+                                         # gap's end waits for a fix or NTP,
+                                         # then the board clock's (it ran on
+                                         # through the sleep on the RTC's slow
+                                         # clock: minutes off a day, estimated).
+                                         # A power-on's (the reset button) has
+                                         # no board clock: it waits for them
+SLEEP_FILE = "/sleep"                    # "<UTC s since 2020> <lat> <lon>
+                                         # <board clock s or -1> <why>"
+HELTEC_USER = 0                          # the USER button (gps_tft.USER_PIN)
+HELTEC_LORA = (8, 9, 10, 11, 13)         # SX1262: NSS, SCK, MOSI, MISO, BUSY
 
 # The receiver (gps_receiver.py): its UART, the NMEA, the seconds it publishes
 # in st. It writes diag lines and feeds the watchdog through what is bound here.
@@ -8430,6 +8479,8 @@ def run():
         # memory). The .env refusals wait for it (said)
         env, said, note = None, [], None
         woke = _woke()
+        idle = _idle_woke() and _cause() == getattr(
+            machine, "DEEPSLEEP_RESET", -1)   # (_diag_boot takes the mark off)
         try:
             r = _bat._vb_rtc() if woke else None
             if r is None:                # (_vbat_boot's line: .env's then)
@@ -8459,6 +8510,9 @@ def run():
         _wf._gps_sys_env(env)
         _wf._min_move_env(env)
         _tft_env(env)
+        _bat._sl_env(env)
+        _bat._sl_boot(idle)              # (a sleep's gap: its anchor points
+                                         # once the time is known, sleep_tick)
         _tft_start()                     # (at its light: .env is read)
         ota_boot()
         _rcv.gps_setup()
@@ -8532,7 +8586,7 @@ _guard_mem = {"wifi": [0, None], "upload": [0, None],   # name -> [count, Stamp
               "ota": [0, None], "web": [0, None],       # of the last one]:
               "ntp": [0, None], "status": [0, None],    # made here, not under
               "diag": [0, None], "vbat": [0, None],     # a MemoryError
-              "keepalive": [0, None]}
+              "keepalive": [0, None], "sleep": [0, None]}
 
 def _guarded(name, fn, arg=None):
     """A side tick of the loop (WiFi, upload, OTA): a bug in it is logged
@@ -8643,4 +8697,5 @@ def _loop():
             _guarded("diag", _diag, now)
             diag_at = now
         _guarded("vbat", _bat.vbat_tick, now)
+        _guarded("sleep", _bat.sleep_tick, now)
         time.sleep_ms(20)

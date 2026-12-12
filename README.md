@@ -31,6 +31,11 @@ u-blox receiver and an OLED).
 - **Power bank friendly:** a WiFi scan every 5 s keeps power banks that switch
   off at low load awake. The CPU runs at 80 MHz, and the radio is off whenever it
   has nothing to do, including long upload backoffs.
+- **Sleeps when parked.** After an hour of a stay (`SLEEP_AFTER`), or the USER
+  button held for 8 s, the board deep-sleeps with the GNSS, the display and the
+  unused LoRa radio off (about 15-30 µA, estimated). The USER button or the
+  reset button wakes it; the gap goes up to Dawarich as an anchor point every
+  10 minutes at the place it slept, once a fix or NTP tells the time.
 - **Runs unattended:** hardware watchdog, crash recovery, boot-loop guard.
 
 ## Quick start
