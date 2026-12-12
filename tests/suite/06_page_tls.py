@@ -2664,6 +2664,14 @@ else:
                "https://t.example/osm/", "http://10.0.0.5/reverse"],
               [None, None, "", ""], [True]],
           repr(ft.get("mapHosts")))
+    check("SP-MAP-HOSTS-2: a key taken out of .env is the page's own again "
+          "without a reload; a geocoder URL with a query of its own gets "
+          "&lat=; the geocoder off drops its address and places, and its "
+          "late answer is not taken",
+          ft.get("mapHosts2") == [
+              ["https://t.example/osm/", "https://g.example/reverse?key=abc"],
+              True, True, ["", None, 0], [True, True]],
+          repr(ft.get("mapHosts2")))
     check("SP-KEY-HASH: the X-GPS key is read from #k= at each request (one "
           "typed in after a 403 counts at once); none is 1",
           ft.get("keyHash") == ["X-GPS=abc", "X-GPS=d/e", "X-GPS=1", "X-GPS=1"],

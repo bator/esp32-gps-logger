@@ -1313,5 +1313,45 @@ ft.mapHosts = (function () {
   return [run({}), run({map_tiles: "https://t.example/osm/", map_geocode: "http://10.0.0.5/reverse"}),
     run({map_tiles: "", map_geocode: ""}), bad];
 })();
+// 15. a key taken out of .env: the page's own again, without a reload; a
+// geocoder with a query of its own gets "&lat="; another geocoder (or none):
+// the old one's names go, and its late answers are not taken
+ft.mapHosts2 = (function () {
+  const q = page(1600), c = q.c;
+  const poll = (extra) => {
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1}, extra);
+    const x = st(q).slice(-1)[0];
+    x.responseText = JSON.stringify(d);
+    x.onload();
+    c.tick();
+  };
+  poll({map_tiles: "https://t.example/osm/", map_geocode: "https://g.example/reverse?key=abc"});
+  const set = [c.TILES, c.ADDR];
+  c.addr.t = 0; c.addr.at = null; c.addr.busy = false;
+  const n0 = q.xhrs.length;
+  c.addrLoad(47.2, 18.5);
+  const ax = q.xhrs.slice(n0)[0];
+  const url = ax && ax.url;
+  ax.status = 200;
+  ax.responseText = JSON.stringify({features: [{properties: {street: "Fő utca", housenumber: "1", city: "Kisváros"}}]});
+  ax.onload();
+  const had = !!c.addr.a;
+  c.places["47.200,18.500"] = "Kisváros";
+  // the geocoder off: its address and places go; a late answer of the old one is not taken
+  c.addr.t = 0; c.addr.at = null; c.addr.busy = false;
+  const n1 = q.xhrs.length;
+  c.addrLoad(47.3, 18.6);
+  const late = q.xhrs.slice(n1)[0];
+  poll({map_tiles: "https://t.example/osm/", map_geocode: ""});
+  late.status = 200;
+  late.responseText = ax.responseText;
+  late.onload();
+  const off = [c.ADDR, c.addr.a, Object.keys(c.places).length];
+  // both keys out of .env: the page's own again
+  poll({});
+  return [set, url && url.indexOf("https://g.example/reverse?key=abc&lat=") === 0, had, off,
+    [c.TILES === "https://atlas.crusand.org/tiles/geoapify/",
+     c.ADDR === "https://atlas.crusand.org/api/v1/photon/reverse"]];
+})();
 v.feat = ft;
 process.stdout.write(JSON.stringify(v));
