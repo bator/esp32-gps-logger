@@ -73,14 +73,16 @@ every pull request:
   exact version; the MicroPython cache key includes the workflow's hash (a
   changed build recipe builds anew).
 - `pyflakes` on every Python file: `gps_logger.py`, `gps_clock.py`, `gps_receiver.py`,
-  `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`, `main.py`, `tools/` and `tests/`.
+  `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`, `main.py`, `tools/` and `tests/`;
+  the suite itself through `tests/suite_lint.py` (see below).
 - `shellcheck deploy.sh tools/build_firmware.sh`.
 
 The same locally:
 
 ```bash
 .venv/bin/pip install "pyflakes==4.1.0" "mpy-cross==1.29.0.post2" "pillow==11.0.0"
-.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools tests
+.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
+.venv/bin/python tests/suite_lint.py
 shellcheck deploy.sh tools/build_firmware.sh
 for m in gps_logger gps_clock gps_receiver gps_boot gps_tft gps_tft_font main; do .venv/bin/python -m mpy_cross -O3 -march=xtensawin -o /tmp/$m.mpy $m.py; done
 MICROPYTHON=/path/to/micropython MICROPYTHON_F32=/path/to/micropython-f32 \
@@ -94,3 +96,17 @@ MicroPython v1.29.0 tree.
 
 `tests/device_bench.py` is an optional on-device timing probe; nothing under
 `tests/` is copied to the board.
+
+## The suite's files
+
+`tests/test_gps_logger.py` is the harness (the fakes for `machine`,
+`network`, the UART and the clock, `check()`, the summary) and the runner:
+the checks are in `tests/suite/NN_*.py`, which it runs in order in its own
+namespace, as the one script they were cut from (each part sees what the
+parts before it defined and set, so they run only through the runner, and
+only in that order). `tests/suite/README.md` says what each part holds.
+`tests/suite_lint.py` runs pyflakes on the harness and the parts as one
+source, with each message at its own part and line; pyflakes on a part
+alone would call every name of the harness undefined.
+`tests/track_fuzz.py` and `tests/ota_cutsim.py` run the harness alone (up
+to `# The checks themselves`).

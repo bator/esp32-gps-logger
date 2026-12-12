@@ -9,7 +9,7 @@ on purpose (log["drop"]): no duplicate, no garbage point.
 
     python3 tests/track_fuzz.py [SEED[:CC] ...]   -> one line a seed, exit 1 on a fault
 
-Runs the suite's harness (tests/test_gps_logger.py up to "# FLASH-CACHE:"),
+Runs the suite's harness (tests/test_gps_logger.py up to "# The checks themselves", before tests/suite/),
 CPython only. Not deployed."""
 import os
 import sys
@@ -26,7 +26,7 @@ _TEST = os.path.join(_HERE, "test_gps_logger.py")
 with open(_TEST, encoding="utf-8") as _f:
     _src = _f.read()
 _H = {"__file__": _TEST, "__name__": "track_fuzz_harness"}
-exec(compile(_src[:_src.index("\n# FLASH-CACHE:")], _TEST, "exec"), _H)
+exec(compile(_src[:_src.index("\n# The checks themselves")], _TEST, "exec"), _H)
 _H["_run_ended"].append(1)               # (the harness's summary: not a run)
 gl, trk_line, trk2gpx = _H["gl"], _H["trk_line"], _H["trk2gpx"]
 
