@@ -1302,10 +1302,7 @@ check("LOWPY-REBOOT: at most one low-heap reboot per LOWIDF_REBOOT_GAP",
 import importlib.util
 sys.modules["gps_frozen"] = types.ModuleType("gps_frozen")
 try:
-    spec_ = importlib.util.spec_from_file_location(
-        "gps_logger_frozen_probe", os.path.join(ROOT, "gps_logger.py"))
-    probe = importlib.util.module_from_spec(spec_)
-    spec_.loader.exec_module(probe)
+    probe = _logger_copy("gps_logger_frozen_probe")
     fz_ = (getattr(probe, "FROZEN", None), probe.TLS_MIN_PY_KB)
 finally:
     del sys.modules["gps_frozen"]

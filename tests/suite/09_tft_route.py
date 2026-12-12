@@ -867,23 +867,23 @@ check("TFT-LOWBAND: the low zone goes up as one 16-row band (rows 64-79), the to
       repr((_low_data, _low_win, _top_data)))
 
 # today's route: the logger's side
-M_E6 = hl._CM_E6 / 100
+M_E6 = hl._rtm._CM_E6 / 100
 _rt_dir = os.path.join(diag_dir, "route")
 os.makedirs(_rt_dir, exist_ok=True)
-hl.ROUTE_FILE = os.path.join(_rt_dir, "route.bin")
+hl._rtm.ROUTE_FILE = os.path.join(_rt_dir, "route.bin")
 _DAY = (hl._days(2026, 6, 15) - hl.EPOCH_DAYS) * 86400 + 36000   # 12:00 Hungarian
 _Rt = hl._Rt
 
 
 def _rfresh():
-    _rt_rm = [hl.ROUTE_FILE, hl.ROUTE_FILE + ".tmp"]
+    _rt_rm = [hl._rtm.ROUTE_FILE, hl._rtm.ROUTE_FILE + ".tmp"]
     for _n in _rt_rm:
         try:
             os.remove(_n)
         except OSError:
             pass
     hl._rt_start()
-    hl._rt_reset(-1)
+    hl._rtm._rt_reset(-1)
     _Rt.view, _Rt.km, _Rt.tail, _Rt.drawn, _Rt.saved = None, "", None, None, None
     _Rt.hour, _Rt.moved, _Rt.unsaved, _Rt.waiting, _Rt.save_ok = None, False, False, False, True
     hl._tft = _ft
@@ -912,7 +912,7 @@ def _rat(east_m, north_m, s, anchor=False, lat0=10.0, lon0=20.0):
 
 def _rview(s=None):
     """A look at the route, the clock at s."""
-    _clock[0] += hl.ROUTE_DRAW
+    _clock[0] += hl._rtm.ROUTE_DRAW
     if s is not None:
         hl.log["clock"] = (s, hl._stamp())
     hl._rt_tick(_clock[0])
@@ -976,7 +976,7 @@ _trips, _hand = _rday()
 for _tr in _trips:
     _rfeed(*_tr)
 _v = _rview(_DAY + 7000)
-_cap_ok = _Rt.n <= hl.ROUTE_CAP and len(_Rt.pts) == 2 * hl.ROUTE_CAP and len(_Rt.xy) == 2 * hl.ROUTE_CAP + 2
+_cap_ok = _Rt.n <= hl._rtm.ROUTE_CAP and len(_Rt.pts) == 2 * hl._rtm.ROUTE_CAP and len(_Rt.xy) == 2 * hl._rtm.ROUTE_CAP + 2
 _rx = [_v[0][2 * i] for i in range(_v[1])]
 _ry = [_v[0][2 * i + 1] & 127 for i in range(_v[1])]
 _flags = [i for i in range(_v[1]) if _v[0][2 * i + 1] & 128]
@@ -988,10 +988,10 @@ check("ROUTE-REPLAY: a real day's points give 8,6 km without its anchor's 44 m, 
       "inside the buffer and the field: fitted, centred, north up, the true aspect",
       _Rt.km == "8,6 km" and abs(_Rt.cm / 100 - _hand) < 3 and _cap_ok and len(_flags) == 2
       and _flags[0] == 0 and _v[2] == _flags[1]
-      and 0 <= min(_rx) and max(_rx) <= hl.ROUTE_W and 0 <= min(_ry) and max(_ry) <= hl.ROUTE_H
-      and max(_ry) - min(_ry) == hl.ROUTE_H
+      and 0 <= min(_rx) and max(_rx) <= hl._rtm.ROUTE_W and 0 <= min(_ry) and max(_ry) <= hl._rtm.ROUTE_H
+      and max(_ry) - min(_ry) == hl._rtm.ROUTE_H
       and abs((max(_rx) - min(_rx)) / _real_w / _sc - 1) < 0.05
-      and abs(min(_rx) + max(_rx) - hl.ROUTE_W) <= 2
+      and abs(min(_rx) + max(_rx) - hl._rtm.ROUTE_W) <= 2
       and _ry[0] > _ry[_flags[1] - 1],           # the way out goes north: up
       repr((_Rt.km, _Rt.cm, _hand, _Rt.n, _flags, _v[2], min(_rx), max(_rx), min(_ry), max(_ry))))
 
@@ -1111,20 +1111,20 @@ _rfresh()
 hl.log_reset()
 _dl0, _dw0 = [], hl._diag_write
 hl._diag_write = _dl0.append
-_rl0 = hl._rt_line
+_rl0 = hl._rtm._rt_line
 
 
 def _rboom(line):
     raise ValueError("route")
 
 
-hl._rt_line = _rboom
+hl._rtm._rt_line = _rboom
 _rok = []
 for _i in range(hl.TFT_MAX_ERR):
     _rrec(_i * 10, _DAY + _i)
     hl.flush(None)
     _rok.append((len(hl.log["batch"]), hl.log["points"]))
-hl._rt_line = _rl0
+hl._rtm._rt_line = _rl0
 hl._diag_write = _dw0
 check("ROUTE-FAIL: a route that raises leaves each line written and gone from the batch; it "
       "counts as the display's errors do: TFT_MAX_ERR in a row and the display goes dark",
@@ -1132,22 +1132,22 @@ check("ROUTE-FAIL: a route that raises leaves each line written and gone from th
       and _dl0[0].startswith("bug tft ")
       and [p[:2] for p in _pin_levels if p[0] == 21][-1:] == [(21, 0)], repr((_rok, _dl0)))
 _rfresh()
-_rm0 = hl._rt_project
+_rm0 = hl._rtm._rt_project
 
 
 def _rboom2():
     raise MemoryError()
 
 
-hl._rt_project = _rboom2
+hl._rtm._rt_project = _rboom2
 _rfeed(_rat(0, 0, _DAY))
 _st_ok = True
 try:
-    hl._tft_state(_clock[0] + hl.ROUTE_DRAW)
+    hl._tft_state(_clock[0] + hl._rtm.ROUTE_DRAW)
 except Exception:
     _st_ok = False
 _errs = hl._tft_t[4]
-hl._rt_project = _rm0
+hl._rtm._rt_project = _rm0
 hl._tft_t[4] = 0
 check("ROUTE-FAIL-TICK: a tick that raises is caught and counted, the values still come",
       _st_ok and _errs == 1, repr((_st_ok, _errs)))
@@ -1176,7 +1176,7 @@ _rfeed(_rat(150, 0, _s0 + 5))            # 23:59:55, no new day yet
 _sum2 = _Rt.cm
 _rfeed(_rat(200, 0, _s0 + 20))
 _sum3 = _Rt.cm, _Rt.n
-_ut = hl._rt_day(_w0) + 1 == hl._rt_day(_w0 + 20) and hl._rt_day(_s0) + 1 == hl._rt_day(_s0 + 20)
+_ut = hl._rtm._rt_day(_w0) + 1 == hl._rtm._rt_day(_w0 + 20) and hl._rtm._rt_day(_s0) + 1 == hl._rtm._rt_day(_s0 + 20)
 check("ROUTE-MIDNIGHT: reset at local midnight, CET and CEST (not at UTC's): a line of the "
       "new day or the clock alone, km and points gone; a held line of yesterday changes nothing",
       _after == (0, 1, _d0 + 1) and _stays and _tick == (0, 0, "0,0 km", 0) and _old == (0, 0)
@@ -1196,30 +1196,30 @@ _first = _Rt.pts[0] >> 1, _Rt.pts[1]
 _last = _Rt.pts[2 * (_Rt.n - 1)] >> 1, _Rt.pts[2 * (_Rt.n - 1) + 1]
 _want_last = _rat(2999 * 200, (2999 % 7) * 40, 0).split(",")
 _want_first = _rat(0, 0, 0).split(",")
-_keep = (_Rt.pts is _pts0 and _Rt.xy is _xy0 and len(_pts0) == 2 * hl.ROUTE_CAP)
+_keep = (_Rt.pts is _pts0 and _Rt.xy is _xy0 and len(_pts0) == 2 * hl._rtm.ROUTE_CAP)
 _v = _rview(_rs + 30000)
 _rx = [_v[0][2 * i] for i in range(_v[1])]
 _mk = sum(1 for i in range(_Rt.n) if _Rt.pts[2 * i] & 1)
 _rfresh()
-for _i in range(hl.ROUTE_CAP):
+for _i in range(hl._rtm.ROUTE_CAP):
     _Rt.pts[2 * _i] = (47000000 + _i) << 1
     _Rt.pts[2 * _i + 1] = 18000000 + _i
-_Rt.n = hl.ROUTE_CAP
+_Rt.n = hl._rtm.ROUTE_CAP
 _Rt.pts[2 * 5] |= 1                      # a mark on a point that goes
 _Rt.pts[2 * 63] |= 1                     # and on the last
 _hstep = _Rt.step
-hl._rt_halve()
+hl._rtm._rt_halve()
 _h = [(_Rt.pts[2 * _i] >> 1, _Rt.pts[2 * _i + 1], _Rt.pts[2 * _i] & 1) for _i in range(_Rt.n)]
 _h_ok = (_Rt.n == 33 and _h[0] == (47000000, 18000000, 0) and _h[-1] == (47000063, 18000063, 1)
          and _Rt.step == 2 * _hstep and [m for _a, _b, m in _h].count(1) == 2 and _h[3] == (47000006, 18000006, 1)
          and all(_h[_i][0] == 47000000 + 2 * _i for _i in range(32)))
 for _i in range(40):                     # however often: a spacing the file can hold
-    _Rt.n = hl.ROUTE_CAP
-    hl._rt_halve()
-_h_cap = _Rt.step <= 2 * hl.ROUTE_STEP_MAX and _Rt.step > 1 << 20
+    _Rt.n = hl._rtm.ROUTE_CAP
+    hl._rtm._rt_halve()
+_h_cap = _Rt.step <= 2 * hl._rtm.ROUTE_STEP_MAX and _Rt.step > 1 << 20
 _Rt.day, _Rt.last_s = 1, 1
-hl._rt_save(_clock[0])
-_h_cap = _h_cap and hl._rt_load()
+hl._rtm._rt_save(_clock[0])
+_h_cap = _h_cap and hl._rtm._rt_load()
 _rfresh()
 _rs2 = _DAY
 _tr_marks = []
@@ -1233,11 +1233,11 @@ _sv = _rview(_rs2)
 check("ROUTE-HALVE: never past the buffer, the same one for the whole day, the spacing "
       "doubling; the first point and the last position stay; the km still add up; the trips' "
       "marks survive, moved on to the next point kept",
-      _h_ok and _h_cap and max(_ns) == hl.ROUTE_CAP and _keep and _steps[-1] > _steps[0] and _steps[-1] % hl.ROUTE_STEP == 0
+      _h_ok and _h_cap and max(_ns) == hl._rtm.ROUTE_CAP and _keep and _steps[-1] > _steps[0] and _steps[-1] % hl._rtm.ROUTE_STEP == 0
       and all(b in (a, 2 * a) for a, b in zip(_steps, _steps[1:]))
       and _first == (round(float(_want_first[0]) * 1e6), round(float(_want_first[1]) * 1e6))
       and _last == (round(float(_want_last[0]) * 1e6), round(float(_want_last[1]) * 1e6))
-      and _mk == 1 and min(_rx) >= 0 and max(_rx) <= hl.ROUTE_W
+      and _mk == 1 and min(_rx) >= 0 and max(_rx) <= hl._rtm.ROUTE_W
       and _rx[0] == min(_rx) and _rx[-1] == max(_rx) and len(_marks) == 8 and _marks[0] == 0
       and _sv[2] == _marks[-1] and abs(_Rt.cm - 8 * 99 * 20000) < 8 * 99 * 3,
       repr((_h_ok, max(_ns), _steps[-1], _first, _last, _mk, _marks, _Rt.cm)))
@@ -1282,9 +1282,9 @@ for _tr in _trips:
 _rview(_DAY + 7000)
 _n0, _c0, _km0, _st0a = _Rt.n, _Rt.cm, _Rt.km, _Rt.step
 _p0 = list(_Rt.pts)[:2 * _n0]
-with open(hl.ROUTE_FILE, "rb") as f:
+with open(hl._rtm.ROUTE_FILE, "rb") as f:
     _good = f.read()
-_size_ok = len(_good) == 24 + 8 * _n0 + 4 and len(_good) <= 24 + 8 * hl.ROUTE_CAP + 4
+_size_ok = len(_good) == 24 + 8 * _n0 + 4 and len(_good) <= 24 + 8 * hl._rtm.ROUTE_CAP + 4
 
 
 def _rboot(data, clock=None):
@@ -1292,10 +1292,10 @@ def _rboot(data, clock=None):
     hl._Rt.pts = None
     _rfresh()
     if data is not None:
-        with open(hl.ROUTE_FILE, "wb") as f:
+        with open(hl._rtm.ROUTE_FILE, "wb") as f:
             f.write(data)
         try:
-            hl._rt_load()
+            hl._rtm._rt_load()
         except (ValueError, TypeError):
             return "raised"
     hl.log["clock"] = None
@@ -1320,7 +1320,7 @@ _old_day = _rboot(_good, _DAY + 86400)
 _rboot(_good)
 _rview()
 _before = (_Rt.waiting, _Rt.view[1], _Rt.km, _Rt.view[3])
-with open(hl.ROUTE_FILE, "rb") as _f:
+with open(hl._rtm.ROUTE_FILE, "rb") as _f:
     _kept = _f.read() == _good           # (a look without a fix writes nothing)
 _rview(_DAY + 86400)
 _after = (_Rt.waiting, _Rt.view[1], _Rt.km, _Rt.view[3] != _before[3])
@@ -1749,7 +1749,7 @@ check("ROUTE-FILE: saved and read back the same day whole; another day's, a torn
       and _old_day == (0, 0, "0,0 km")
       and all(i == (0, 0, "0,0 km") for i in _ign) and _none_file == (0, 0, "0,0 km"),
       repr((_size_ok, _same_day, _pts_back, _wait, _wait2, _old_day, _ign, _none_file)))
-_tmp_left = _rfresh() or os.path.exists(hl.ROUTE_FILE + ".tmp")
+_tmp_left = _rfresh() or os.path.exists(hl._rtm.ROUTE_FILE + ".tmp")
 _rn0 = os.rename
 _renames = []
 
@@ -1767,12 +1767,12 @@ for _m in range(60):                     # a drive of an hour: a batch a minute,
     _rfeed(*[_rat(_rx_ + _i * 10, 0, _rt_s + _m * 60 + _i) for _i in range(60)])
     _rx_ += 600
     for _i in range(6):
-        _clock[0] += hl.ROUTE_DRAW
+        _clock[0] += hl._rtm.ROUTE_DRAW
         hl.log["clock"] = (_rt_s + _m * 60 + _i * 10, hl._stamp())
         hl._rt_tick(_clock[0])
 _w_drive = len(_renames)
-_via_tmp = _renames and all(a == hl.ROUTE_FILE + ".tmp" and b == hl.ROUTE_FILE for a, b in _renames)
-_clock[0] += hl.ROUTE_DRAW
+_via_tmp = _renames and all(a == hl._rtm.ROUTE_FILE + ".tmp" and b == hl._rtm.ROUTE_FILE for a, b in _renames)
+_clock[0] += hl._rtm.ROUTE_DRAW
 hl.log["clock"] = (_rt_s + 3599, hl._stamp())
 hl._rt_tick(_clock[0])
 _renames[:] = []
@@ -1780,7 +1780,7 @@ hl.log["still"]["active"] = True
 _rfeed(_rat(_rx_, 0, _rt_s + 3600))
 _w_stay0 = 0
 for _i in range(360):                    # an hour's stay: one write at its start
-    _clock[0] += hl.ROUTE_DRAW
+    _clock[0] += hl._rtm.ROUTE_DRAW
     hl.log["clock"] = (_rt_s + 3600 + _i * 10, hl._stamp())
     hl._rt_tick(_clock[0])
     if not _i:
@@ -1788,7 +1788,7 @@ for _i in range(360):                    # an hour's stay: one write at its star
 _w_stay = len(_renames)
 _renames[:] = []
 for _i in range(6 * 60 * 24):            # standing a day with nothing new: none
-    _clock[0] += hl.ROUTE_DRAW
+    _clock[0] += hl._rtm.ROUTE_DRAW
     hl.log["clock"] = (_rt_s + 3600 + _i * 10, hl._stamp())
     hl._rt_tick(_clock[0])
 _w_idle = len(_renames)
@@ -1805,14 +1805,14 @@ def _ro_open(path, mode="r", *a, **k):
 _renames[:] = []
 _rfeed(_rat(_rx_ + 100, 0, _rt_s + 3700))
 hl.log["still"]["active"] = True
-with open(hl.ROUTE_FILE, "rb") as f:
+with open(hl._rtm.ROUTE_FILE, "rb") as f:
     _keep_old = f.read()
 builtins.open = _ro_open
 _bad_tick = 0
 _s_fail = True
 try:
     for _i in range(30):                 # 5 minutes of a stay on a failing flash
-        _clock[0] += hl.ROUTE_DRAW
+        _clock[0] += hl._rtm.ROUTE_DRAW
         hl.log["clock"] = (_rt_s + 3700 + _i * 10, hl._stamp())
         try:
             hl._tft_state(_clock[0])
@@ -1824,7 +1824,7 @@ finally:
 os.rename = _rn0
 hl.log["still"]["active"] = False
 _low_ok = hl._tft is _ft
-with open(hl.ROUTE_FILE, "rb") as f:
+with open(hl._rtm.ROUTE_FILE, "rb") as f:
     _old_safe = f.read() == _keep_old
 check("ROUTE-WRITES: at most one write per ROUTE_SAVE on a drive, one at a stay's start, none "
       "while nothing changed, by rename from a .tmp; a failing flash only retries that seldom "
@@ -1838,7 +1838,7 @@ _kt = []
 for _cm in (0, 859800, 994999, 995000, 9994999, 9995000, 99949999):
     _rfresh()
     _Rt.cm = _cm
-    hl._rt_project()
+    hl._rtm._rt_project()
     _kt.append(_Rt.km)
 _kw = max(_ft.width(_ft._SMALL, k) for k in _kt + ["99,9 km", "999 km"])
 _show(km="999 km", level=3)
@@ -1911,11 +1911,11 @@ _show(route=_v, km=_Rt.km)
 _x = 4 + _v[0][0]
 _col = [y for y in range(0, 63) if _px(_x + 3, y) == _RED_C or _px(_x, y) == _RED_C]
 _ys = (_v[0][1] & 127, _v[0][3] & 127)
-_full = all(_px(_x, y) == _RED_C for y in range(10, hl.ROUTE_H))
+_full = all(_px(_x, y) == _RED_C for y in range(10, hl._rtm.ROUTE_H))
 _start_low = _px(_x, 4 + _ys[0] + 3) == _INK_C and _px(_x, 4 + _ys[1]) == _RED_C
 check("ROUTE-NORTH: a walk due north runs from the ink dot at the bottom to the red one at "
       "the top, unbroken across the bands",
-      _ys == (hl.ROUTE_H, 0) and _full and _start_low, repr((_ys, _full, _start_low)))
+      _ys == (hl._rtm.ROUTE_H, 0) and _full and _start_low, repr((_ys, _full, _start_low)))
 _rfresh()
 _rfeed(_rat(0, 0, _DAY), _rat(100, 0, _DAY + 60))
 _v = _rview(_DAY + 70)
@@ -1926,7 +1926,7 @@ _v2 = _rview(_DAY + 100)
 _h2 = (_v2[0][3] & 127) - (_v2[0][5] & 127)
 check("ROUTE-SPAN: 500 m across at the least: 100 m is 16 or 17 pixels, not the whole field, "
       "and a one-point day stays in the middle",
-      16 <= _wid <= 17 and abs(_v[0][0] + _v[0][2] - hl.ROUTE_W) <= 1 and 16 <= abs(_h2) <= 17,
+      16 <= _wid <= 17 and abs(_v[0][0] + _v[0][2] - hl._rtm.ROUTE_W) <= 1 and 16 <= abs(_h2) <= 17,
       repr((_wid, list(_v[0][:4]), _h2)))
 
 # no fix: the route stays, what the rules say about a fix still holds
@@ -1953,18 +1953,18 @@ _ver0 = _rv0[3]
 _rv1 = _rview(_DAY + 71)                 # nothing changed: the very same view
 _same_view = _rv1 is _rv0
 hl.log["prev"] = (10.0, 20.0 + 800 / M_E6 / 1e6 / math.cos(math.radians(10.0)))
-hl.st.update(valid=True, date="2026-06-15", time="10:01:30", lat=10.0, lon=20.1, pos_at=_clock[0] + hl.ROUTE_DRAW,
-             rx=_clock[0] + hl.ROUTE_DRAW)
+hl.st.update(valid=True, date="2026-06-15", time="10:01:30", lat=10.0, lon=20.1, pos_at=_clock[0] + hl._rtm.ROUTE_DRAW,
+             rx=_clock[0] + hl._rtm.ROUTE_DRAW)
 _rv2 = _rview(_DAY + 72)
 _tail_on = _rv2[1] == _rv0[1] + 1 and _rv2[3] > _ver0 and _Rt.cm < 45000
 _tail_x = _rv2[0][2 * (_rv2[1] - 1)]
 _c_tail = _rv2[1]
 _tick_before = _Rt.drawn
-_clock[0] += hl.ROUTE_DRAW - 1
+_clock[0] += hl._rtm.ROUTE_DRAW - 1
 hl.log["prev"] = (10.0, 20.0)
 hl._rt_tick(_clock[0])
 _gated = _Rt.view is _rv2 and _Rt.drawn == _tick_before
-hl.st["pos_at"] = _clock[0] + hl.ROUTE_DRAW
+hl.st["pos_at"] = _clock[0] + hl._rtm.ROUTE_DRAW
 hl.log["still"]["active"] = True
 _rv3 = _rview(_DAY + 73)
 _in_stay = _rv3[1] == _rv0[1]
@@ -1974,11 +1974,11 @@ hl.st.update(valid=False, pos_at=None)
 check("ROUTE-TICK: an unchanged route keeps its very view (no redraw); the position just "
       "recorded leads the route without adding km; looked at only every ROUTE_DRAW; a stay's "
       "drift does not move it",
-      _same_view and _tail_on and _tail_x == hl.ROUTE_W and _gated and _in_stay,
+      _same_view and _tail_on and _tail_x == hl._rtm.ROUTE_W and _gated and _in_stay,
       repr((_same_view, _tail_on, _tail_x, _gated, _in_stay, _c_tail)))
 
 hl._Rt.pts = None                        # (as on a board without the display)
-hl.ROUTE_FILE = "/route.bin"
+hl._rtm.ROUTE_FILE = "/route.bin"
 _show()
 _ft.set_state(None, "", True, 22, "11:42", 3, 3, "kész", False)
 _ft.frame()
