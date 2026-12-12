@@ -230,11 +230,11 @@ if os.path.exists(_wm_gz):
         _wm_data = f.read()
 _wm_w = gl.WEB_GZ_WBITS
 check("WEB-MIN-PAGE: the page stripped and gzipped with the board's window, no name or "
-      "mtime, not over 25900 B (35.7 KB, then 28.5 before A+C; 25000 until the battery icon, 25400 until the X-GPS key, 25600 until the picked trip kept by its start, 25700 until Config by boot, 25800 until MAP_TILES); the CSS and the markup only lose comments and "
+      "mtime, not over 26100 B (35.7 KB, then 28.5 before A+C; 25000 until the battery icon, 25400 until the X-GPS key, 25600 until the picked trip kept by its start, 25700 until Config by boot, 25800 until MAP_TILES, 25900 until its review); the CSS and the markup only lose comments and "
       "white space; stripping again changes nothing; web.html itself keeps its comments",
       web_min and _wm_r.returncode == 0
       and _gunzip_w(_wm_data, _wm_w) == _wm_page.encode("utf-8") and _wm_data[4:8] == b"\0\0\0\0"
-      and web_min.wbits() == _wm_w and 0 < len(_wm_data) <= 25900
+      and web_min.wbits() == _wm_w and 0 < len(_wm_data) <= 26100
       and web_min.minify(_wm_page) == _wm_page and "<!--" not in _wm_page
       and "/*" not in _wm_page[_wm_page.index("<style>"):_wm_page.index("</style>")]
       and _wm_css(_wm_page) == _wm_css(page_src) and _wm_html(_wm_page) == _wm_html(page_src)

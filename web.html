@@ -237,6 +237,7 @@ var TILES = "https://atlas.crusand.org/tiles/geoapify/";
 // replaces it (status.json map_geocode, "" for no addresses: hosts())
 var ADDR = "https://atlas.crusand.org/api/v1/photon/reverse";
 var ADDR_M = 25, ADDR_S = 20;
+var TILES0 = TILES, ADDR0 = ADDR;       // (the page's own: back when .env drops its)
 var GPS_OK_S = 3, GPS_SILENT_S = 10;   // s since the last whole NMEA sentence: amber, red
 var UPLOAD_LATE_S = 1800;               // points waiting and no upload for this long: amber
 // the X-GPS header the board's data routes want: its WEB_TOKEN as #k=...
@@ -1106,10 +1107,12 @@ function placeNext() {
     }
   };
   placeBusy = true;
-  x.open("GET", ADDR + "?lat=" + q.lat.toFixed(5) + "&lon=" + q.lon.toFixed(5) + "&limit=1" +
+  var base = ADDR;
+  x.open("GET", addrQ() + "lat=" + q.lat.toFixed(5) + "&lon=" + q.lon.toFixed(5) + "&limit=1" +
     (q.any ? "" : "&radius=" + PLACE_KM + "&osm_tag=railway:station"), true);
   x.timeout = 8000;
   x.onload = function () {
+    if (base !== ADDR) return;           // (an answer of the geocoder before)
     if (x.status !== 200) return failed();
     var n = "";
     try { n = placeOf(JSON.parse(x.responseText)); } catch (e) { return failed(); }
@@ -1118,7 +1121,7 @@ function placeNext() {
     if (n || q.any) placeGot(q, n); else q.any = true;
     placeNext();
   };
-  x.onerror = x.ontimeout = failed;
+  x.onerror = x.ontimeout = function () { if (base === ADDR) failed(); };
   x.send();
 }
 function kpis(trips) {
@@ -1333,10 +1336,24 @@ var mapKey = "", trkKey = "", mapD = null;
 // turns the tiles or the addresses off): a new tile URL draws the map anew
 // (escaped where it goes into the markup: the board checks it, but a reply
 // rewritten on the way is plain http)
+// A field gone (the key taken out of .env) is the page's own again. Another
+// geocoder: the names of the old one go (and its late replies), asked anew
 function hosts(d) {
-  if (typeof d.map_tiles === "string" && d.map_tiles !== TILES) { TILES = d.map_tiles; mapKey = ""; }
-  if (typeof d.map_geocode === "string") ADDR = d.map_geocode;
+  var t = typeof d.map_tiles === "string" ? d.map_tiles : TILES0;
+  var a = typeof d.map_geocode === "string" ? d.map_geocode : ADDR0;
+  if (t !== TILES) { TILES = t; mapKey = ""; }
+  if (a === ADDR) return;
+  ADDR = a;
+  addr = {at: null, t: 0, a: null, busy: false};
+  places = {};
+  placeQ = [];
+  placeBusy = false;
+  placeOff = 0;
+  tpKey = "";
+  trackPaint();
 }
+// the geocoder's URL with a query of its own (a key) or none
+function addrQ() { return ADDR + (ADDR.indexOf("?") < 0 ? "?" : "&"); }
 function placeMap(d) {
   mapD = d;
   var el = $("map"), p = posOf(d), fix = !!p;
@@ -1459,17 +1476,19 @@ function addrLoad(lat, lon) {
   var me = [0, lat, lon];
   if (!ADDR || addr.busy || addr.at && metres(addr.at, me) < ADDR_M || Date.now() - addr.t < ADDR_S * 1000) return;
   var x = new XMLHttpRequest();
+  var base = ADDR, me_ = addr;
   addr.busy = true;
   addr.t = Date.now();
-  x.open("GET", ADDR + "?lat=" + lat.toFixed(5) + "&lon=" + lon.toFixed(5) + "&limit=1", true);
+  x.open("GET", addrQ() + "lat=" + lat.toFixed(5) + "&lon=" + lon.toFixed(5) + "&limit=1", true);
   x.timeout = 8000;
   x.onload = function () {
-    addr.busy = false;
+    me_.busy = false;
+    if (base !== ADDR) return;           // (an answer of the geocoder before)
     var a = null;
     try { a = x.status === 200 ? addrOf(JSON.parse(x.responseText)) : null; } catch (e) { a = null; }
     if (a) { addr.a = a; addr.at = me; if (mapD) nowPaint(mapD, lat, lon); }
   };
-  x.onerror = x.ontimeout = function () { addr.busy = false; };
+  x.onerror = x.ontimeout = function () { me_.busy = false; };
   x.send();
 }
 function nowPaint(d, lat, lon) {
