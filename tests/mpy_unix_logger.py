@@ -637,11 +637,14 @@ import gps_route
 _rtf = "/tmp/gps-logger-smoke-route-%d.bin" % time.ticks_ms()
 gps_route.ROUTE_FILE = _rtf
 _R = gps_route._Rt
-gps_route._rt_start()
+_rt_free = gl.free                       # (LOG_DIR is not there: free() is
+gl.free = lambda: 1 << 20                # None, the save would skip; set on
+gps_route._rt_start()                    # the logger, seen through L)
 _R.day, _R.n, _R.cm = 1, 0, 0
 gps_route._rt_add(47123456, 19654321, 1)
 gps_route._rt_add(47124456, 19655321, 0)
 gps_route._rt_save(0)
+gl.free = _rt_free
 _R.n = 0
 _rt_ok = gps_route._rt_load()
 check("gps_route bound to the logger; a route saved and read back through it",
