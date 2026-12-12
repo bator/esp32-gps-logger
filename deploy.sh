@@ -65,7 +65,7 @@ command -v timeout >/dev/null 2>&1 \
 # dark, "tft ImportError")
 # (main.py last: the swap below puts it in after the rest, a cut swap
 # then starts the old main.py over the files it knows)
-FILES="gps_logger.mpy gps_clock.mpy gps_receiver.mpy gps_route.mpy gps_tft.mpy gps_tft_font.mpy web.html.gz main.py"
+FILES="gps_logger.mpy gps_clock.mpy gps_receiver.mpy gps_route.mpy gps_battery.mpy gps_tft.mpy gps_tft_font.mpy web.html.gz main.py"
 ARCH=xtensawin                           # the Heltec's ESP32-S3 (checked below)
 
 # A device path that is not there: say so, before anything else (mpremote's
@@ -102,7 +102,7 @@ esac
 # there); web.html itself keeps its comments.
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/deploy.XXXXXX")
 trap 'rm -rf "$BUILD"' EXIT
-for m in gps_logger gps_clock gps_receiver gps_route gps_tft gps_tft_font; do
+for m in gps_logger gps_clock gps_receiver gps_route gps_battery gps_tft gps_tft_font; do
     "$PY" -m mpy_cross -O3 -march="$ARCH" -o "$BUILD/$m.mpy" "$m.py"
 done
 cp main.py "$BUILD/main.py"
@@ -190,11 +190,13 @@ for n in F:
         os.remove(n)
         os.rename(n + '.dpl', n)
     print('swapped', n)
-D = ['web.html', 'gps_logger.py', 'gps_clock.py', 'gps_receiver.py', 'gps_route.py']
+D = ['web.html', 'gps_logger.py', 'gps_clock.py', 'gps_receiver.py', 'gps_route.py',
+     'gps_battery.py']
 if not $KEEP_TFT:
     D += ['gps_tft.py', 'gps_tft_font.py']
 if $RM_MPY:
-    D += ['gps_logger.mpy', 'gps_clock.mpy', 'gps_receiver.mpy', 'gps_route.mpy']
+    D += ['gps_logger.mpy', 'gps_clock.mpy', 'gps_receiver.mpy', 'gps_route.mpy',
+          'gps_battery.mpy']
     if not $KEEP_TFT:
         D += ['gps_tft.mpy', 'gps_tft_font.mpy']
 if $SEEN_RESET:
@@ -302,8 +304,8 @@ echo "Board: $MACHINE ($ARCH)"
 # A firmware built by tools/build_firmware.sh has the logger frozen in (and
 # a gps_frozen marker with the SHA-256 of the gps_logger.py it was built
 # from, TFT for the display's modules, BOOT for gps_boot.py, main.py's
-# OTA/boot-retry helpers, CLOCK for gps_clock.py, RX for gps_receiver.py and
-# ROUTE for gps_route.py): a gps_logger.mpy on
+# OTA/boot-retry helpers, CLOCK for gps_clock.py, RX for gps_receiver.py,
+# ROUTE for gps_route.py and BAT for gps_battery.py): a gps_logger.mpy on
 # flash would shadow it and bring its ~100 KB back into the Python heap, so
 # only main.py and the page go up. Only an explicit answer counts: anything else (a garbled or missing
 # reply) stops. An older marker has no TFT, BOOT or CLOCK ('-'): those are
@@ -313,9 +315,10 @@ try:
     import gps_frozen
     print('frozen', gps_frozen.COMMIT, getattr(gps_frozen, 'SHA', '-'), getattr(gps_frozen, 'TFT', '-'),
           getattr(gps_frozen, 'BOOT', '-'), getattr(gps_frozen, 'CLOCK', '-'),
-          getattr(gps_frozen, 'RX', '-'), getattr(gps_frozen, 'ROUTE', '-'))
+          getattr(gps_frozen, 'RX', '-'), getattr(gps_frozen, 'ROUTE', '-'),
+          getattr(gps_frozen, 'BAT', '-'))
 except ImportError:
-    print('plain')" | tr -d '\r' | grep -E '^(frozen [A-Za-z0-9._-]+ [A-Za-z0-9._-]+( [A-Za-z0-9._-]+){0,5}|plain)$' | tail -n 1 || true)
+    print('plain')" | tr -d '\r' | grep -E '^(frozen [A-Za-z0-9._-]+ [A-Za-z0-9._-]+( [A-Za-z0-9._-]+){0,6}|plain)$' | tail -n 1 || true)
 RM_MPY=0                                 # (a frozen logger: drop a gps_logger.mpy that shadows it)
 KEEP_TFT=0                               # (a frozen firmware without the display's code: its .py/.mpy stay)
 # OTA_SEEN_RESET=1: the board forgets the newest signed build it saw
@@ -324,14 +327,15 @@ SEEN_RESET=0
 [ "${OTA_SEEN_RESET:-0}" = 1 ] && SEEN_RESET=1
 case "$FROZEN" in
     frozen*)
-        read -r _ FCOMMIT FSHA FTFT FBOOT FCLOCK FRX FROUTE <<< "$FROZEN"
-        if [ "${FORCE_MPY:-0}" = 1 ] && [ "${FROUTE:--}" = - ]; then
-            # (a firmware from before gps_route.py: an OTA moves both .mpy
-            # aside, and after its rollback that firmware's gps_boot puts
-            # back only the names it knows, gps_logger.mpy without
-            # gps_route.mpy: ImportError at every boot, nothing logged)
-            echo "FORCE_MPY=1 needs a firmware that has gps_route.py frozen; this one ($FCOMMIT) is older:" >&2
-            echo "after a rolled-back OTA it would restore gps_logger.mpy without gps_route.mpy." >&2
+        read -r _ FCOMMIT FSHA FTFT FBOOT FCLOCK FRX FROUTE FBAT <<< "$FROZEN"
+        if [ "${FORCE_MPY:-0}" = 1 ] && [ "${FBAT:--}" = - ]; then
+            # (a firmware from before gps_battery.py (or gps_route.py): an
+            # OTA moves the .mpy aside, and after its rollback that
+            # firmware's gps_boot puts back only the names it knows,
+            # gps_logger.mpy without gps_battery.mpy: ImportError at every
+            # boot, nothing logged)
+            echo "FORCE_MPY=1 needs a firmware that has gps_battery.py frozen; this one ($FCOMMIT) is older:" >&2
+            echo "after a rolled-back OTA it would restore gps_logger.mpy without gps_battery.mpy." >&2
             echo "Run tools/build_firmware.sh --flash first." >&2
             exit 1
         elif [ "${FORCE_MPY:-0}" = 1 ]; then
@@ -340,15 +344,15 @@ case "$FROZEN" in
             echo "WARNING: rebuild with tools/build_firmware.sh --flash and deploy again soon."
             # (not the display's modules: the frozen ones stay, ~8 KB of
             # heap and a shadow of their frozen code for nothing)
-            FILES="gps_logger.mpy gps_clock.mpy gps_receiver.mpy gps_route.mpy web.html.gz main.py"
+            FILES="gps_logger.mpy gps_clock.mpy gps_receiver.mpy gps_route.mpy gps_battery.mpy web.html.gz main.py"
         else
-            # (the display's code, gps_boot.py, gps_clock.py, gps_receiver.py
-            # and gps_route.py on the board that has them in the marker: an older
-            # firmware has no TFT, BOOT, CLOCK, RX or ROUTE, the logger's SHA
-            # alone then)
+            # (the display's code, gps_boot.py, gps_clock.py, gps_receiver.py,
+            # gps_route.py and gps_battery.py on the board that has them in the
+            # marker: an older firmware has no TFT, BOOT, CLOCK, RX, ROUTE or
+            # BAT, the logger's SHA alone then)
             # (tools/firmware.py: what each field hashes, the first that differs)
             STALE=$("$PY" tools/firmware.py stale "$FSHA" "${FTFT:--}" "${FBOOT:--}" \
-                    "${FCLOCK:--}" "${FRX:--}" "${FROUTE:--}")
+                    "${FCLOCK:--}" "${FRX:--}" "${FROUTE:--}" "${FBAT:--}")
             if [ -n "$STALE" ]; then
                 echo "The frozen logger ($FCOMMIT) is not this $STALE: run" >&2
                 echo "tools/build_firmware.sh --flash first (FORCE=1 deploys main.py and the page anyway)" >&2

@@ -322,7 +322,7 @@ def deploy_run(env_extra):
     that holds an older install: (rc, stdout, stderr, board dir, calls)."""
     work = tempfile.mkdtemp(dir=dp_td)
     for n in ("deploy.sh", "gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_route.py",
-              "main.py", "web.html", "gps_boot.py", "gps_tft.py", "gps_tft_font.py"):
+              "gps_battery.py", "main.py", "web.html", "gps_boot.py", "gps_tft.py", "gps_tft_font.py"):
         shutil.copy(os.path.join(ROOT, n), work)
     os.makedirs(os.path.join(work, "tools"))
     if web_min:
@@ -367,6 +367,8 @@ def deploy_run(env_extra):
             rx_sha = hashlib.sha256(f.read()).hexdigest()
         with open(os.path.join(work, "gps_route.py"), "rb") as f:
             route_sha = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(work, "gps_battery.py"), "rb") as f:
+            bat_sha = hashlib.sha256(f.read()).hexdigest()
         tft_sha = hashlib.sha256()
         for n in ("gps_tft.py", "gps_tft_font.py"):
             with open(os.path.join(work, n), "rb") as f:
@@ -375,12 +377,14 @@ def deploy_run(env_extra):
             f.write('COMMIT = "%s"\n' % {"quote": "ab'c", "dirty": "abc1234-dirty"}.get(
                 fz, "abc1234"))                 # "old": no SHA (first builds)
             if fz != "old":
-                f.write('SHA = "%s"\n' % (sha if fz not in ("stale", "stale-route")
+                f.write('SHA = "%s"\n' % (sha if fz not in ("stale", "stale-bat", "stale-route")
                                            else "0" * 64))
-            if fz in ("route", "stale-route"):      # (a marker that has ROUTE alone:
-                f.write('ROUTE = "%s"\n' % route_sha)   # FORCE_MPY needs it)
+            if fz in ("route", "stale-route", "bat", "stale-bat"):  # (ROUTE, BAT alone:
+                f.write('ROUTE = "%s"\n' % route_sha)   # FORCE_MPY needs BAT;
+            if fz in ("bat", "stale-bat"):               # ROUTE alone: a firmware
+                f.write('BAT = "%s"\n' % bat_sha)       # from before gps_battery)
             if fz in ("full", "tft-stale", "boot-stale", "clock-stale", "rx-stale",
-                      "route-stale", "quote",
+                      "route-stale", "bat-stale", "quote",
                       "dirty"):                 # a marker with the
                 f.write('TFT = "%s"\n' % (tft_sha.hexdigest()  # display's and
                                           if fz != "tft-stale" else "0" * 64))
@@ -392,6 +396,8 @@ def deploy_run(env_extra):
                                          if fz != "rx-stale" else "0" * 64))
                 f.write('ROUTE = "%s"\n' % (route_sha         # and gps_route.py's
                                             if fz != "route-stale" else "0" * 64))
+                f.write('BAT = "%s"\n' % (bat_sha             # and gps_battery.py's
+                                          if fz != "bat-stale" else "0" * 64))
     if env_extra.get("FAKE_BAD_PAGE"):           # tools/web_min.py fails on it
         with open(os.path.join(work, "web.html"), "w") as f:
             f.write('<script>\nvar a = "cut;\n</script>\n')
@@ -470,7 +476,7 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           and dev_file(dev, ".rtc") == b"0"
           and dev_file(dev, "gps_clock.py") is None
           and dev_file(dev, "gps_receiver.py") is None
-          and len(cps) == 8 and all(c[2].endswith(".dpl") for c in cps)
+          and len(cps) == 9 and all(c[2].endswith(".dpl") for c in cps)
           and "Board: Heltec Wireless Tracker" in out and "(xtensawin)" in out
           and "Deployed to %s/ttyACM0" % os.path.dirname(dev) in out,
           "rc=%d %r %r %r" % (rc, out[-300:], err[-300:], cps))
@@ -487,20 +493,20 @@ if shutil.which("bash") and shutil.which("sha256sum"):
     # numbers out, as the frozen firmware does (108097 -> 97980 B on xtensawin);
     # -O3 would drop an assert or a __debug__ branch too: there must be none
     dp_opt = []
-    for extra in ({}, {"FAKE_FROZEN": "route", "FORCE_MPY": "1"}):
+    for extra in ({}, {"FAKE_FROZEN": "bat", "FORCE_MPY": "1"}):
         pl = os.path.join(tempfile.mkdtemp(dir=dp_td), "py.log")
         deploy_run(dict(extra, FAKE_PY_LOG=pl))
         with open(pl) as f:
             dp_opt.append(f.read().split("\n")[:-1])
     opt_src = {}
-    for n in ("gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_route.py", "gps_boot.py",
-              "gps_tft.py", "gps_tft_font.py"):
+    for n in ("gps_logger.py", "gps_clock.py", "gps_receiver.py", "gps_route.py",
+              "gps_battery.py", "gps_boot.py", "gps_tft.py", "gps_tft_font.py"):
         with open(os.path.join(ROOT, n)) as f:
             opt_src[n] = [ln for ln in f.read().splitlines()
                           if re.match(r"\s*assert\b", ln) or "__debug__" in ln]
     check("DEPLOY-OPT3: deploy.sh compiles with -O3, plain and FORCE_MPY; no "
           "assert or __debug__ in what is compiled that way",
-          len(dp_opt) == 2 and all(len(c) == 6 and all("-O3" in x.split() for x in c)
+          len(dp_opt) == 2 and all(len(c) == 7 and all("-O3" in x.split() for x in c)
                                    for c in dp_opt)
           and not any(opt_src.values()), repr((dp_opt, opt_src)))
     rc, out, err, dev, calls = deploy_run({"FAKE_FREE_BLOCKS": "3"})
@@ -596,8 +602,8 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           and not [c for call in calls_c for c in call if c[0] == "cp"]
           and rc_p == 0 and dev_file(dev_p, "gps_clock.mpy") is not None
           and sorted(c[1] for call in calls_p for c in call if c[0] == "cp")
-          == ["gps_clock.mpy", "gps_logger.mpy", "gps_receiver.mpy", "gps_route.mpy",
-              "gps_tft.mpy", "gps_tft_font.mpy", "main.py", "web.html.gz"],
+          == ["gps_battery.mpy", "gps_clock.mpy", "gps_logger.mpy", "gps_receiver.mpy",
+              "gps_route.mpy", "gps_tft.mpy", "gps_tft_font.mpy", "main.py", "web.html.gz"],
           "%r %r" % ((rc_c, err_c[-200:]), (rc_p, err_p[-200:])))
     # DEPLOY-RX: gps_receiver.py the same way: compared (RX), installed on a
     # plain board, a stale frozen one stops naming it
@@ -611,6 +617,15 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           and not [c for call in calls_rt for c in call if c[0] == "cp"]
           and dev_file(dev_p, "gps_route.mpy") is not None,
           "%r" % ((rc_rt, err_rt[-200:]),))
+    # DEPLOY-BAT: gps_battery.py (the battery, split out of the logger) the
+    # same way (BAT)
+    rc_bt, out_bt, err_bt, dev_bt, calls_bt = deploy_run({"FAKE_FROZEN": "bat-stale"})
+    check("DEPLOY-BAT: a frozen gps_battery.py not this one stops, naming it; a plain board "
+          "gets gps_battery.mpy",
+          rc_bt != 0 and "gps_battery.py" in err_bt
+          and not [c for call in calls_bt for c in call if c[0] == "cp"]
+          and dev_file(dev_p, "gps_battery.mpy") is not None,
+          "%r" % ((rc_bt, err_bt[-200:]),))
     check("DEPLOY-TFT: a plain board gets the display's modules too (its TFT stayed dark: "
           "tft ImportError)", dev_file(dev_p, "gps_tft.mpy") is not None
           and dev_file(dev_p, "gps_tft_font.mpy") is not None, repr(sorted(os.listdir(dev_p))))
@@ -658,16 +673,19 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           rc == 0 and "Deployed" in out and os.listdir(_dt_tmp) == [],
           "rc=%d %r" % (rc, os.listdir(_dt_tmp)))
     # DEPLOY-FORCE-MPY: the emergency path installs the .mpy over the frozen
-    rc_o, out_o, err_o, dev_o, calls_o = deploy_run({"FAKE_FROZEN": "stale",
-                                                     "FORCE_MPY": "1"})
-    check("DEPLOY-FORCE-MPY-OLD: FORCE_MPY=1 on a firmware from before gps_route.py "
-          "(no ROUTE in its marker) stops before copying: after a rolled-back OTA its "
-          "gps_boot would put gps_logger.mpy back without gps_route.mpy",
-          rc_o != 0 and "gps_route.py" in err_o
-          and not [c for call in calls_o for c in call if c[0] == "cp"]
-          and dev_file(dev_o, "gps_logger.mpy") == b"OLD MODULE",
-          "rc=%d %r" % (rc_o, err_o[-300:]))
-    rc, out, err, dev, calls = deploy_run({"FAKE_FROZEN": "stale-route",
+    _fmo = []
+    for fz_ in ("stale", "stale-route"):         # (before gps_route; before gps_battery)
+        rc_o, out_o, err_o, dev_o, calls_o = deploy_run({"FAKE_FROZEN": fz_,
+                                                         "FORCE_MPY": "1"})
+        _fmo.append(rc_o != 0 and "gps_battery.py" in err_o
+                    and not [c for call in calls_o for c in call if c[0] == "cp"]
+                    and dev_file(dev_o, "gps_logger.mpy") == b"OLD MODULE")
+    check("DEPLOY-FORCE-MPY-OLD: FORCE_MPY=1 on a firmware from before gps_battery.py "
+          "(no BAT in its marker; one from before gps_route.py too) stops before copying: "
+          "after a rolled-back OTA its gps_boot would put gps_logger.mpy back without "
+          "gps_battery.mpy",
+          _fmo == [True, True], "rc=%d %r %r" % (rc_o, _fmo, err_o[-300:]))
+    rc, out, err, dev, calls = deploy_run({"FAKE_FROZEN": "stale-bat",
                                            "FORCE_MPY": "1"})
     check("DEPLOY-FORCE-MPY: FORCE_MPY=1 installs gps_logger.mpy on frozen "
           "firmware, loudly", rc == 0 and dev_file(dev, "gps_logger.mpy")
@@ -773,7 +791,7 @@ if shutil.which("bash") and shutil.which("sha256sum"):
           "the first session: a page tools/web_min.py refuses stops the deploy "
           "with the board untouched (no session, no reset)",
           dp_local[0] != 0 and dp_local[1:] == (True, [], [], b"old main")
-          and rc == 0 and dp_first == 6,
+          and rc == 0 and dp_first == 7,
           repr(dp_local + (rc, dp_first)))
 else:
     skip_check("DEPLOY", "no bash/sha256sum")
@@ -853,6 +871,7 @@ def build_run(args, env_extra, dirty=False):
     shutil.copy(os.path.join(ROOT, "gps_clock.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_receiver.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_route.py"), work)
+    shutil.copy(os.path.join(ROOT, "gps_battery.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_boot.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_tft.py"), work)
     shutil.copy(os.path.join(ROOT, "gps_tft_font.py"), work)
@@ -874,8 +893,8 @@ def build_run(args, env_extra, dirty=False):
     git = ["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run(git + ["init", "-q"], check=True)
     subprocess.run(git + ["add", "gps_logger.py", "gps_clock.py", "gps_receiver.py",
-                          "gps_route.py", "gps_boot.py", "gps_tft.py", "gps_tft_font.py",
-                          "web.html"], check=True)
+                          "gps_route.py", "gps_battery.py", "gps_boot.py", "gps_tft.py",
+                          "gps_tft_font.py", "web.html"], check=True)
     cenv = dict(os.environ)
     # a fixed commit time (BUILD), else now; in UTC either way: the commit
     # (its hash) is then the same where the clock's zone is not UTC too (a
@@ -976,7 +995,8 @@ if all(shutil.which(t) for t in ("bash", "sha256sum", "git", "make")):
     with open(os.path.join(work_s3, "firmware", "manifest.py")) as f:
         man_s3 = re.findall(man_re, f.read())
     opt3 = [(n, ", opt=3") for n in ("gps_logger", "gps_clock", "gps_receiver",
-                                     "gps_route", "gps_boot", "gps_tft", "gps_tft_font")]
+                                     "gps_route", "gps_battery", "gps_boot", "gps_tft",
+                                     "gps_tft_font")]
     check("BUILD-OPT3: the frozen modules with code leave the line numbers out "
           "(opt=3: ~10 KB of the logger), the display's too",
           rc == 0 and rc_s3 == 0 and all(x in man_s3 for x in opt3)
@@ -1276,6 +1296,13 @@ if all(shutil.which(t) for t in ("bash", "sha256sum", "git", "make")):
           rc6 == 0 and 'module("gps_route.py", base_path' in m6
           and fr6.get("ROUTE") == hashlib.sha256(route6).hexdigest(),
           repr({k: fr6.get(k) for k in ("COMMIT", "SHA", "ROUTE")}))
+    with open(os.path.join(work6, "gps_battery.py"), "rb") as f:
+        bat6 = f.read()
+    check("BUILD-BAT: gps_battery.py is frozen (opt=3) and the marker carries its SHA-256 "
+          "as BAT (deploy.sh compares it)",
+          rc6 == 0 and 'module("gps_battery.py", base_path' in m6
+          and fr6.get("BAT") == hashlib.sha256(bat6).hexdigest(),
+          repr({k: fr6.get(k) for k in ("COMMIT", "SHA", "BAT")}))
     # BUILD-PUBLISH-GZ: the board keeps only the gzip page: the manifest
     # names /web.html.gz alone, made with the board's small window (it
     # inflates it for a client without gzip); an older firmware (after a
@@ -2139,35 +2166,35 @@ class _VbAdc(object):
 
 
 def _vb_reset():
-    gl._vb[:] = [None, None, None, None, None, 0]
-    gl._vb_hist[:] = []
-    gl._vb_left[0] = None
-    if hasattr(gl, "_vb_jump"):
-        gl._vb_jump[:] = [0, None]
-    if hasattr(gl, "_vb_rise"):
-        gl._vb_rise[0] = None
-    if hasattr(gl, "_vb_said"):
-        gl._vb_said.clear()
-    if hasattr(gl, "_vb_said_held"):
-        gl._vb_said_held[0] = False
+    gl._bat._vb[:] = [None, None, None, None, None, 0]
+    gl._bat._vb_hist[:] = []
+    gl._bat._vb_left[0] = None
+    if hasattr(gl._bat, "_vb_jump"):
+        gl._bat._vb_jump[:] = [0, None]
+    if hasattr(gl._bat, "_vb_rise"):
+        gl._bat._vb_rise[0] = None
+    if hasattr(gl._bat, "_vb_said"):
+        gl._bat._vb_said.clear()
+    if hasattr(gl._bat, "_vb_said_held"):
+        gl._bat._vb_said_held[0] = False
 
 
 def _vb_boot_args():
     """_vbat_boot's woke and r, read as run() reads them."""
     w_ = gl._woke()
-    return w_, gl._vb_rtc() if w_ else None
+    return w_, gl._bat._vb_rtc() if w_ else None
 
 
 def _vb_read(uvs):
     _VbAdc.uv = uvs
     _vb_reset()
-    return gl._vbat()
+    return gl._bat._vbat()
 
 
 def _vb_again(uvs):                      # the next measurement, 31 s on
     _VbAdc.uv = uvs
     _clock[0] += 31000
-    return gl._vbat()
+    return gl._bat._vbat()
 
 
 _VB_STEADY = [806000 + (i % 3) * 1000 for i in range(32)]   # 3.95 V
@@ -2185,14 +2212,14 @@ try:
     gl._diag_write = _vb_dw
     _VbAdc.uv = [700000]                 # every read changes: 3.43 V
     _clock[0] += 29000
-    vb_c29 = gl._vbat()
+    vb_c29 = gl._bat._vbat()
     _clock[0] += 2000
-    vb_c31 = gl._vbat()
+    vb_c31 = gl._bat._vbat()
     vb_swing = _vb_read(_VB_SWING)
-    vb_swing_bat = gl._battery(*vb_swing)
+    vb_swing_bat = gl._bat._battery(*vb_swing)
     _vb_read(_VB_STEADY)
     vb_hy = [_vb_again(u) for u in (_VB_SWING, _VB_SWING, _VB_STEADY, _VB_STEADY)]
-    vb_err0, vb_made0 = gl._vb_err[0], len(_VbAdc.made)
+    vb_err0, vb_made0 = gl._bat._vb_err[0], len(_VbAdc.made)
     vb_said_e = []
     gl._diag_write = vb_said_e.append
     _VbAdc.fail = OSError(116)
@@ -2200,7 +2227,7 @@ try:
     _VbAdc.fail = None
     vb_e.append(_vb_again(_VB_STEADY))
     gl._diag_write = _vb_dw
-    vb_errs, vb_remade = gl._vb_err[0] - vb_err0, len(_VbAdc.made) - vb_made0
+    vb_errs, vb_remade = gl._bat._vb_err[0] - vb_err0, len(_VbAdc.made) - vb_made0
     vb_raised = []
     for e_ in (MemoryError(), TypeError("x")):
         _VbAdc.fail = e_
@@ -2224,7 +2251,7 @@ try:
     gl._diag(_clock[0])
 finally:
     gl._diag_write = _vb_dw
-vb_sweep = [gl._vbat_pct(2.9 + i / 1000.0) for i in range(1401)]
+vb_sweep = [gl._bat._vbat_pct(2.9 + i / 1000.0) for i in range(1401)]
 _vb_reset()
 check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell's curve "
       "under load, the full discharge of 2026-11-28, 0 % at 3.00 V); cached 30 s; the charger's swing 'none, on USB'; "
@@ -2238,9 +2265,9 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell'
       and (vb_rows["vbat"], vb_rows["vbat_swing"], vb_rows["battery"], vb_rows["vbat_pct"])
       == (3.95, 0.01, "92 % (3.95 V)", 92) and vb_rows["vbat_err"] == 0
       and vb_c29 == (3.95, 0.01) and vb_c31 == (3.43, 0.0)
-      and [gl._vbat_pct(x) for x in (4.25, 4.19, 4.07, 3.80, 3.36, 3.30, 3.10, 3.00, 2.9)]
+      and [gl._bat._vbat_pct(x) for x in (4.25, 4.19, 4.07, 3.80, 3.36, 3.30, 3.10, 3.00, 2.9)]
       == [100, 100, 99, 76, 9, 5, 1, 0, 0]
-      and [gl._vbat_pct(x) for x in gl.VBAT_OCV] == list(gl.VBAT_PCT)
+      and [gl._bat._vbat_pct(x) for x in gl.VBAT_OCV] == list(gl.VBAT_PCT)
       and all(a <= b for a, b in zip(vb_sweep, vb_sweep[1:])) and vb_sweep[0] == 0
       and vb_sweep[-1] == 100
       and len(vb_said) == 1 and vb_said[0].endswith(" vbat 3.95/0.01")
@@ -2250,10 +2277,10 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell'
       and vb_e == [(3.95, 0.01), (None, None), (3.95, 0.01)] and vb_errs == 2 and vb_remade == 2
       and len([ln for ln in vb_said_e if ln.startswith("bug vbat OSError")]) == 1
       and vb_raised == ["MemoryError", "TypeError"]
-      and vb_none == (None, None) and gl._battery(*vb_none) is None
+      and vb_none == (None, None) and gl._bat._battery(*vb_none) is None
       and len(vb_said0) == 1 and " vbat " not in vb_said0[0]
-      and '_guarded("vbat", vbat_tick, now)' in _vb_insp.getsource(gl._loop)
-      and "_tft_bat()" in _vb_insp.getsource(gl._tft_state)
+      and '_guarded("vbat", _bat.vbat_tick, now)' in _vb_insp.getsource(gl._loop)
+      and "_bat._tft_bat()" in _vb_insp.getsource(gl._tft_state)
       and gl._guard_mem.get("vbat") == [0, None],
       "%r %r %r %r %r %r %r %r %r %r %r %r" % (
           _vb_ctl[:1], vb_made, vb_steady, [vb_rows.get(k) for k in ("vbat", "vbat_swing", "battery", "vbat_pct", "vbat_err")],
@@ -2267,9 +2294,9 @@ check("VBAT: divider on at import; steady 0.807 V x4.9 = 3.95 V, 92 % (the cell'
 # without a battery; a jump of more than VBAT_JUMP_MV (on or off the
 # charger) that holds a second sample starts the history again; +2 points
 # of noise, or one sample off alone, does not.
-gl._vb_hist[:] = [(t, 80 - t / 120.0) for t in range(0, 1801, 60)]  # 0.5 %/min
-vl_fit = gl._vbat_fit()
-vl_txt = [gl._left_text(x) for x in (vl_fit, 2700, 59 * 60 + 40, 3 * 3600 + 4 * 60, 3570, 6900, 6840)]
+gl._bat._vb_hist[:] = [(t, 80 - t / 120.0) for t in range(0, 1801, 60)]  # 0.5 %/min
+vl_fit = gl._bat._vbat_fit()
+vl_txt = [gl._bat._left_text(x) for x in (vl_fit, 2700, 59 * 60 + 40, 3 * 3600 + 4 * 60, 3570, 6900, 6840)]
 vl_cases = []
 for h_ in ([(t, 80 - t / 120.0) for t in range(0, 541, 60)],      # under 10 min
            [(t, 80) for t in range(0, 1801, 60)],                  # flat
@@ -2277,20 +2304,20 @@ for h_ in ([(t, 80 - t / 120.0) for t in range(0, 541, 60)],      # under 10 min
            [(t, 102 - t / 600.0) for t in range(0, 1801, 60)],     # 99 %: the charger
            [(t, 10 - t / 180.0) for t in range(0, 1801, 60)],      # down to 0 %
            [(0, 80), (600, 70)]):                                  # two, 10 min apart
-    gl._vb_hist[:] = h_
-    vl_cases.append(gl._vbat_fit())
-vl_bat = gl._battery(3.95, 0.01, vl_fit)
-vl_empty = gl._battery(3.00, 0.01, 60)
-_vl_now, _vl_left = gl._vbat_now, gl._vbat_left
+    gl._bat._vb_hist[:] = h_
+    vl_cases.append(gl._bat._vbat_fit())
+vl_bat = gl._bat._battery(3.95, 0.01, vl_fit)
+vl_empty = gl._bat._battery(3.00, 0.01, 60)
+_vl_now, _vl_left = gl._bat._vbat_now, gl._bat._vbat_left
 try:
-    gl._vbat_now = lambda: 65
+    gl._bat._vbat_now = lambda: 65
     vl_tft = []
     for x_ in (7800, 3600, 3570, 3569, 2700, 9000, 60, None):
-        gl._vbat_left = lambda x_=x_: x_
-        vl_tft.append(gl._tft_bat())
-    gl._vbat_now = lambda: None
-    vl_tft.append(gl._tft_bat())
-    gl._vbat_left = _vl_left
+        gl._bat._vbat_left = lambda x_=x_: x_
+        vl_tft.append(gl._bat._tft_bat())
+    gl._bat._vbat_now = lambda: None
+    vl_tft.append(gl._bat._tft_bat())
+    gl._bat._vbat_left = _vl_left
     # off the charger: 20 min at 100 %, the lift gone (95 %), then 1 % in 6 min:
     # the history starts at the first 95 % (leaving 99 % starts it at once, no
     # second sample as for a jump), the time left ~95 * 6 min once 10 min are in
@@ -2298,23 +2325,23 @@ try:
     seq = [100] * 20 + [95 - m // 6 for m in range(16)]
     vl_off = []
     for p_ in seq:
-        gl._vbat_now = lambda p_=p_: p_
+        gl._bat._vbat_now = lambda p_=p_: p_
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vl_off.append(gl._vbat_left())
-    vl_off_hist = len(gl._vb_hist)
+        gl._bat.vbat_tick(_clock[0])
+        vl_off.append(gl._bat._vbat_left())
+    vl_off_hist = len(gl._bat._vb_hist)
     # noise: +2 and +5 points (16 and 40 mV here, under VBAT_JUMP_MV) keep
     # the history, one sample +8 (64 mV, the unplug's size) off alone too,
     # +8 twice starts it again
     _vb_reset()
     vl_noise = []
     for p_ in (50, 52, 57, 52, 60, 52, 60, 60):
-        gl._vbat_now = lambda p_=p_: p_
+        gl._bat._vbat_now = lambda p_=p_: p_
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vl_noise.append(len(gl._vb_hist))
+        gl._bat.vbat_tick(_clock[0])
+        vl_noise.append(len(gl._bat._vb_hist))
 finally:
-    gl._vbat_now, gl._vbat_left = _vl_now, _vl_left
+    gl._bat._vbat_now, gl._bat._vbat_left = _vl_now, _vl_left
 _vb_m.ADC = _VbAdc
 try:
     _vb_reset()
@@ -2322,26 +2349,26 @@ try:
     for k_ in range(45):                 # 3.95 V down 10 mV a minute
         _VbAdc.uv = [int((3.95 - 0.01 * k_) / 4.9 * 1e6)]
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        gl.vbat_tick(_clock[0] + 20)     # (the next loop: no second sample)
-        vl_seen.append(len(gl._vb_hist))
-    vl_span = gl._vb_hist[-1][0] - gl._vb_hist[0][0]
-    vl_cached = (gl._vbat_left(), gl._vbat_fit())
+        gl._bat.vbat_tick(_clock[0])
+        gl._bat.vbat_tick(_clock[0] + 20)     # (the next loop: no second sample)
+        vl_seen.append(len(gl._bat._vb_hist))
+    vl_span = gl._bat._vb_hist[-1][0] - gl._bat._vb_hist[0][0]
+    vl_cached = (gl._bat._vbat_left(), gl._bat._vbat_fit())
     vl_rows = dict(gl._web_rows())
     _VbAdc.uv = [int(4.05 / 4.9 * 1e6)]  # on the charger: up, twice
     _clock[0] += 60000
-    gl.vbat_tick(_clock[0])
-    vl_charge1 = len(gl._vb_hist)
+    gl._bat.vbat_tick(_clock[0])
+    vl_charge1 = len(gl._bat._vb_hist)
     _clock[0] += 60000
-    gl.vbat_tick(_clock[0])
-    vl_charge = (vl_charge1, len(gl._vb_hist), gl._vbat_left())
+    gl._bat.vbat_tick(_clock[0])
+    vl_charge = (vl_charge1, len(gl._bat._vb_hist), gl._bat._vbat_left())
     _VbAdc.uv = [618000, 841000]         # no battery: the charger's swing, twice
     vl_none = []
     for _k in range(2):
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vl_none.append(len(gl._vb_hist))
-    vl_none_left = gl._vbat_left()
+        gl._bat.vbat_tick(_clock[0])
+        vl_none.append(len(gl._bat._vb_hist))
+    vl_none_left = gl._bat._vbat_left()
 finally:
     del _vb_m.ADC
     _vb_reset()
@@ -2381,15 +2408,15 @@ _vt_v = ([4.11] * 39 + [4.17, 4.18, 4.18, 4.16, 4.16, 4.15, 4.15, 4.15,
                          4.15, 4.16, 4.15, 4.15, 4.14, 4.14, 4.14, 4.15]
          + [4.14] * 5 + [4.15] + [4.14] * 3 + [4.15] + [4.14] * 9 + [4.15]
          + [4.14] * 18)
-_vt_now = gl._vbat_now
+_vt_now = gl._bat._vbat_now
 try:
     _vb_reset()
     vt_left = []
     for v_ in _vt_v:
-        gl._vbat_now = lambda v_=v_: gl._vbat_pct(v_)
+        gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(v_)
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vt_left.append(gl._vbat_left())
+        gl._bat.vbat_tick(_clock[0])
+        vt_left.append(gl._bat._vbat_left())
     _vb_reset()
     # a top-up that only VBAT_RISE_MV sees (made up: the measured one clamps at
     # 100 %): 3.94 V (91 %) up 10 mV a minute to 4.04 V (98 %), under
@@ -2401,20 +2428,20 @@ try:
     vt_low = []
     vt_low_rise = []
     for v_ in _vt_lo:
-        gl._vbat_now = lambda v_=v_: gl._vbat_pct(round(v_, 2))
+        gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(round(v_, 2))
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vt_low.append(gl._vbat_left())
-        vt_low_rise.append(gl._vb_rise[0])
+        gl._bat.vbat_tick(_clock[0])
+        vt_low.append(gl._bat._vbat_left())
+        vt_low_rise.append(gl._bat._vb_rise[0])
     _vb_reset()
     vt_dis = []
     for p_ in [99] * 10 + [98 - m // 6 for m in range(50)]:
-        gl._vbat_now = lambda p_=p_: p_
+        gl._bat._vbat_now = lambda p_=p_: p_
         _clock[0] += 60000
-        gl.vbat_tick(_clock[0])
-        vt_dis.append(gl._vbat_left())
+        gl._bat.vbat_tick(_clock[0])
+        vt_dis.append(gl._bat._vbat_left())
 finally:
-    gl._vbat_now = _vt_now
+    gl._bat._vbat_now = _vt_now
     _vb_reset()
 vt_first = next((i for i, x in enumerate(vt_dis) if x is not None), None)
 check("VBAT-TOPUP: a charger's top-up on USB (to 100 %; or 91 -> 98 % 10 mV a "
@@ -2423,7 +2450,7 @@ check("VBAT-TOPUP: a charger's top-up on USB (to 100 %; or 91 -> 98 % 10 mV a "
       "discharge from 99 % on the battery gets one as before",
       len(_vt_v) == 93 and all(x is None for x in vt_left)
       and all(x is None for x in vt_low)
-      and max(gl._vbat_pct(round(v_, 2)) for v_ in _vt_lo) == 98
+      and max(gl._bat._vbat_pct(round(v_, 2)) for v_ in _vt_lo) == 98
       and vt_low_rise[30] is None and vt_low_rise[-1] is not None
       and vt_first is not None and 10 <= vt_first <= 25
       and abs(vt_dis[-1] - 90 * 360) < 0.25 * 90 * 360,
@@ -2447,7 +2474,7 @@ check("VBAT-TOPUP: a charger's top-up on USB (to 100 %; or 91 -> 98 % 10 mV a "
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-25.json")) as f:
     _vc_rows = json.load(f)["rows"]
 _vc_t = [int(r_[0][9:11]) * 60 + int(r_[0][11:13]) - (11 * 60 + 54) for r_ in _vc_rows]
-_vc_saved = (gl.uptime_s, gl._vbat_now)
+_vc_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vc_up = [1000]
 gl.uptime_s = lambda now=None: _vc_up[0]
 _vc_off, _vc_resets, _vc_known = [], [], []
@@ -2455,17 +2482,17 @@ try:
     _vb_reset()
     for t_, r_ in zip(_vc_t, _vc_rows):
         _vc_up[0] = 100000 + 60 * t_
-        gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
-        n0_ = len(gl._vb_hist)
-        gl.vbat_tick(0)
-        if len(gl._vb_hist) < n0_ or (n0_ > 1 and len(gl._vb_hist) == 1):
+        gl._bat._vbat_now = lambda v_=r_[1]: gl._bat._vbat_pct(v_)
+        n0_ = len(gl._bat._vb_hist)
+        gl._bat.vbat_tick(0)
+        if len(gl._bat._vb_hist) < n0_ or (n0_ > 1 and len(gl._bat._vb_hist) == 1):
             _vc_resets.append(t_)
         if 0 <= t_ <= 189:
-            _vc_off.append(abs(gl._vbat_pct(r_[1]) - (95.6 - 100 * t_ / 235.1)))
-            if gl._vbat_left() is not None:
+            _vc_off.append(abs(gl._bat._vbat_pct(r_[1]) - (95.6 - 100 * t_ / 235.1)))
+            if gl._bat._vbat_left() is not None:
                 _vc_known.append(t_)
 finally:
-    gl.uptime_s, gl._vbat_now = _vc_saved
+    gl.uptime_s, gl._bat._vbat_now = _vc_saved
     _vb_reset()
 check("VBAT-CURVE: the measured discharge of 2026-11-25 reads in proportion to the "
       "time (within 5 points a minute), only the unplug starts the history again, "
@@ -2516,10 +2543,10 @@ def _vfl_replay(rnd=None):
     ev_ = []
     _deepsleeps[:] = []
     _vb_reset()
-    gl._vb_low[0] = 0
-    if hasattr(gl, "_vb_kept"):
-        gl._vb_kept[:] = [0, None]
-        gl._vb_chg[0] = None
+    gl._bat._vb_low[0] = 0
+    if hasattr(gl._bat, "_vb_kept"):
+        gl._bat._vb_kept[:] = [0, None]
+        gl._bat._vb_chg[0] = None
     gl.log_reset()
     meas_, left_ = [], None
     t0_ = _clock[0] + 1000 - _vfl_s[0] * 1000
@@ -2530,16 +2557,16 @@ def _vfl_replay(rnd=None):
                 v_ = r_[1] + (rnd.gauss(0, 0.0065) if rnd else 0)
                 _VbAdc.uv = [int(v_ / gl.VBAT_DIV * 1e6 + 0.5)] * 32
                 _clock[0] = t0_ + s_ * 1000
-                at_ = gl._vb[2]
+                at_ = gl._bat._vb[2]
                 try:
-                    gl.vbat_tick(_clock[0])
+                    gl._bat.vbat_tick(_clock[0])
                 except SystemExit:
                     return s_, ev_, list(_deepsleeps), meas_, left_
-                if gl._vb[2] != at_:
-                    meas_.append((s_, gl._vb[0], gl._vb_low[0]))
-                left_ = gl._vbat_left()
+                if gl._bat._vb[2] != at_:
+                    meas_.append((s_, gl._bat._vb[0], gl._bat._vb_low[0]))
+                left_ = gl._bat._vbat_left()
     finally:
         _vb_reset()
-        gl._vb_low[0] = 0
+        gl._bat._vb_low[0] = 0
         gl.log_reset()
     return None, ev_, list(_deepsleeps), meas_, left_

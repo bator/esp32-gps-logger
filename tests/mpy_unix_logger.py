@@ -655,6 +655,17 @@ try:
 except OSError:
     pass
 
+# gps_battery (the battery, split out of the logger): bound by bind() at the
+# logger's import, its voltage table worked out of the logger's VBAT_OCV;
+# the per cent and the page's text read the logger's settings through L
+import gps_battery
+check("gps_battery bound to the logger; per cent and text through it",
+      gps_battery.L is gl and gl._bat is gps_battery
+      and len(gps_battery._VB_MV) == len(gl.VBAT_OCV)
+      and gps_battery._VB_MV[0] == int(gl.VBAT_OCV[0] * 1000 + 0.5)
+      and gps_battery._vbat_pct(gl.VBAT_OCV[0]) == gl.VBAT_PCT[0]
+      and gps_battery._battery(3.95, 0.01) == "92 % (3.95 V)")
+
 # 2026-11 review: the real things only this port has. The real gc, the real
 # poll on a real socket, what the passes without a client allocate
 if sys.implementation.name == "micropython":
@@ -786,15 +797,15 @@ class _Adc:
 
 
 machine.ADC = _Adc
-gl._vb[:] = [None, None, None, None, None, 0]
-vb = gl._vbat()
-gl._vb_hist[:] = [(t, 80 - t / 120.0) for t in range(0, 1801, 60)]
-vb_left = gl._vbat_fit()
-gl._vb_left[0] = vb_left
-print("vbat", vb, gl._vbat_now(), vb_left, gl._tft_bat())
+gl._bat._vb[:] = [None, None, None, None, None, 0]
+vb = gl._bat._vbat()
+gl._bat._vb_hist[:] = [(t, 80 - t / 120.0) for t in range(0, 1801, 60)]
+vb_left = gl._bat._vbat_fit()
+gl._bat._vb_left[0] = vb_left
+print("vbat", vb, gl._bat._vbat_now(), vb_left, gl._bat._tft_bat())
 check("vbat: 3.95 V is 92 %, 0.5 %/min from 65 % about 2 h 10 min, the display's text",
-      vb == (3.95, 0.0) and gl._vbat_now() == 92 and vb_left is not None
-      and 7700 <= vb_left <= 7900 and gl._tft_bat() == (92, "2 óra"))
+      vb == (3.95, 0.0) and gl._bat._vbat_now() == 92 and vb_left is not None
+      and 7700 <= vb_left <= 7900 and gl._bat._tft_bat() == (92, "2 óra"))
 # the jump's mV (_vbat_mv) in single precision: each VBAT_OCV row is a whole
 # number of mV a point from the next (VBAT_PCT), so every whole per cent is
 # its whole mV, as the host's double reads it (compared as floats, the device
@@ -808,13 +819,13 @@ for p_ in range(101):
         i_ += 1
     vb_exp.append(vb_omv[i_] + (vb_omv[i_ - 1] - vb_omv[i_]) * (p_ - vb_q[i_])
                   // (vb_q[i_ - 1] - vb_q[i_]))
-vb_mv = [gl._vbat_mv(p_) for p_ in range(101)]
+vb_mv = [gl._bat._vbat_mv(p_) for p_ in range(101)]
 check("vbat: _vbat_mv of every whole per cent is its whole mV on VBAT_OCV",
       vb_mv == vb_exp and all(type(x_) is int for x_ in vb_mv))
 del machine.ADC
-gl._vb[:] = [None, None, None, None, None, 0]
-gl._vb_hist[:] = []
-gl._vb_left[0] = None
+gl._bat._vb[:] = [None, None, None, None, None, 0]
+gl._bat._vb_hist[:] = []
+gl._bat._vb_left[0] = None
 
 # track-line numbers the way the board reads them: MicroPython's float()
 # takes ".", "+." and ".e1" as 0.0 (CPython raises), and single precision

@@ -534,7 +534,7 @@ check("GAP-HALFLINE: half a sentence before a silence is not joined to the bytes
 # min, and 0.078 %/min over the 6 h: about what 0.6 was on the old one)
 import random as _vn_random
 _vn_rnd = _vn_random.Random(1)
-_vn_saved = (gl.uptime_s, gl._vbat_now)
+_vn_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vn_up = [1000]
 gl.uptime_s = lambda now=None: _vn_up[0]
 _vn_resets = _vn_known = 0
@@ -543,13 +543,13 @@ try:
     for i_ in range(6 * 60):
         _vn_up[0] = 1000 + 60 * i_
         v_ = 4.0 - 0.0008 * i_ + _vn_rnd.gauss(0, 0.012)
-        gl._vbat_now = lambda v_=v_: gl._vbat_pct(round(v_, 2))
-        n0_ = len(gl._vb_hist)
-        gl.vbat_tick(0)
-        _vn_resets += len(gl._vb_hist) == 1 and n0_ > 1
-        _vn_known += i_ > 30 and gl._vb_left[0] is not None
+        gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(round(v_, 2))
+        n0_ = len(gl._bat._vb_hist)
+        gl._bat.vbat_tick(0)
+        _vn_resets += len(gl._bat._vb_hist) == 1 and n0_ > 1
+        _vn_known += i_ > 30 and gl._bat._vb_left[0] is not None
 finally:
-    gl.uptime_s, gl._vbat_now = _vn_saved
+    gl.uptime_s, gl._bat._vbat_now = _vn_saved
     _vb_reset()
 check("VBAT-NOISE: 12 mV of noise starts no new history in 6 h; the time left known "
       "over half the time", _vn_resets == 0 and _vn_known > (6 * 60 - 31) // 2,
@@ -801,7 +801,7 @@ check("UPLOAD-LEFT-FUZZ: 'left' equals count_points every tick and every track g
 # it (a slow fall off 4.09 V: 4.05 V 59 min in; the cut at 98 %), and off the
 # full charge the time left is within a quarter of the true one 20 and 25 min
 # after the unplug (simulated at 6.5 mV of noise too: 10 seeds, 81-104 %)
-_vu_saved = (gl.uptime_s, gl._vbat_now)
+_vu_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vu_up = [1000]
 gl.uptime_s = lambda now=None: _vu_up[0]
 _vu = {}
@@ -813,24 +813,24 @@ try:
         first_ = None
         for i_, v_ in enumerate(seq_):
             _vu_up[0] = 1000 + 60 * i_
-            gl._vbat_now = lambda v_=v_: gl._vbat_pct(round(v_, 2))
-            gl.vbat_tick(0)
-            if first_ is None and i_ >= 30 and gl._vbat_pct(round(v_, 2)) < 99:
-                first_ = (i_, len(gl._vb_hist))
+            gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(round(v_, 2))
+            gl._bat.vbat_tick(0)
+            if first_ is None and i_ >= 30 and gl._bat._vbat_pct(round(v_, 2)) < 99:
+                first_ = (i_, len(gl._bat._vb_hist))
         _vu[name_] = first_
     _vb_reset()
     full_ = []
     for i_ in range(40 + 30):
         _vu_up[0] = 1000 + 60 * i_
         m_ = i_ - 40
-        v_ = 4.19 if m_ < 0 else round(gl._vbat_v(100 - 0.41 * m_), 2)
-        gl._vbat_now = lambda v_=v_: gl._vbat_pct(v_)
-        gl.vbat_tick(0)
+        v_ = 4.19 if m_ < 0 else round(gl._bat._vbat_v(100 - 0.41 * m_), 2)
+        gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(v_)
+        gl._bat.vbat_tick(0)
         if m_ in (20, 25):
-            full_.append((gl._vbat_left(), (100 - 0.41 * m_) / 0.41 * 60))
+            full_.append((gl._bat._vbat_left(), (100 - 0.41 * m_) / 0.41 * 60))
     _vu["full"] = full_
 finally:
-    gl.uptime_s, gl._vbat_now = _vu_saved
+    gl.uptime_s, gl._bat._vbat_now = _vu_saved
     _vb_reset()
 check("VBAT-UNPLUG-TOP: off the charger's plateau the samples start again at the "
       "first sample under 99 % (a cut at 98 %, 4.05 V; a slow fall off 4.09 V); off a "
@@ -841,7 +841,7 @@ check("VBAT-UNPLUG-TOP: off the charger's plateau the samples start again at the
       and all(l_ is not None and abs(l_ - t_) < 0.25 * t_ for l_, t_ in _vu["full"]),
       repr(_vu))
 # VBAT-NOISE-SEEDS: ten noise seeds at 12 mV, at most one reset each in 6 h
-_vs_saved = (gl.uptime_s, gl._vbat_now)
+_vs_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vs_up = [1000]
 gl.uptime_s = lambda now=None: _vs_up[0]
 _vs = []
@@ -853,13 +853,13 @@ try:
         for i_ in range(6 * 60):
             _vs_up[0] = 1000 + 60 * i_
             v_ = 4.0 - 0.0008 * i_ + rnd_.gauss(0, 0.012)
-            gl._vbat_now = lambda v_=v_: gl._vbat_pct(round(v_, 2))
-            k_ = len(gl._vb_hist)
-            gl.vbat_tick(0)
-            n_ += len(gl._vb_hist) == 1 and k_ > 1
+            gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(round(v_, 2))
+            k_ = len(gl._bat._vb_hist)
+            gl._bat.vbat_tick(0)
+            n_ += len(gl._bat._vb_hist) == 1 and k_ > 1
         _vs.append(n_)
 finally:
-    gl.uptime_s, gl._vbat_now = _vs_saved
+    gl.uptime_s, gl._bat._vbat_now = _vs_saved
     _vb_reset()
 check("VBAT-NOISE-SEEDS: ten seeds of 12 mV noise, at most one reset in 6 h each",
       max(_vs) <= 1, repr(_vs))

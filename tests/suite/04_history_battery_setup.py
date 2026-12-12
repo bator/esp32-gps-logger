@@ -52,7 +52,7 @@ check("VBAT-FULL: through the ADC, vbat_tick and the running cutoff the board "
                                    _vfl_c[4], _vfl_row.get(2.93),
                                    [n_[0] for n_ in _vfl_cut["noisy"]])))
 _vfl_sleep = _vfl_c[0]
-_vfl_saved = (gl.uptime_s, gl._vbat_now)
+_vfl_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vfl_up = [0]
 gl.uptime_s = lambda now=None: _vfl_up[0]
 _vfl_dev, _vfl_resets, _vfl_known, _vfl_err, _vfl_over = [], [], [], [], []
@@ -66,14 +66,14 @@ try:
         _vfl_ran.append(r_[1])
         t_ = (s_ - (14 * 3600 + 2 * 60)) / 60.0
         _vfl_up[0] = s_
-        gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
-        n0_ = len(gl._vb_hist)
-        gl.vbat_tick(0)
-        if len(gl._vb_hist) < n0_ or (n0_ > 1 and len(gl._vb_hist) == 1):
+        gl._bat._vbat_now = lambda v_=r_[1]: gl._bat._vbat_pct(v_)
+        n0_ = len(gl._bat._vb_hist)
+        gl._bat.vbat_tick(0)
+        if len(gl._bat._vb_hist) < n0_ or (n0_ > 1 and len(gl._bat._vb_hist) == 1):
             _vfl_resets.append(t_)
         if 0 <= t_ <= 235.1:
-            _vfl_dev.append(abs(gl._vbat_pct(r_[1]) - (100 - 100 * t_ / 235.1)))
-        l_ = gl._vbat_left()
+            _vfl_dev.append(abs(gl._bat._vbat_pct(r_[1]) - (100 - 100 * t_ / 235.1)))
+        l_ = gl._bat._vbat_left()
         if l_ is not None and t_ >= 0:
             _vfl_known.append(t_)
             rem_ = (235.1 - t_) * 60
@@ -84,7 +84,7 @@ try:
             elif 220 < t_ <= 235.1:
                 _vfl_over.append(((l_ - rem_) / 60.0, t_))
 finally:
-    gl.uptime_s, gl._vbat_now = _vfl_saved
+    gl.uptime_s, gl._bat._vbat_now = _vfl_saved
     _vb_reset()
 check("VBAT-FULL: the full discharge of 2026-11-28 reads in proportion to the time "
       "(within 6 points a minute, 100 % at the unplug, 0 % at 3.00 V), one new "
@@ -125,7 +125,7 @@ with open(os.path.join(ROOT, "tests", "vbat_charge_2026-11-28.json")) as f:
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vh_more = [r_[:2] for r_ in json.load(f)["rows"]
                 if "1415" < r_[0][9:13] <= "1502"]
-_vh_saved = (gl.uptime_s, gl._vbat_now)
+_vh_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vh_up = [0]
 gl.uptime_s = lambda now=None: _vh_up[0]
 _vh = {}
@@ -135,10 +135,10 @@ try:
     for r_ in _vh_rows + _vh_more:
         hm_ = int(r_[0][9:11]) * 60 + int(r_[0][11:13])
         _vh_up[0] = hm_ * 60 + int(r_[0][13:15])
-        gl._vbat_now = lambda v_=r_[1]: gl._vbat_pct(v_)
-        gl.vbat_tick(0)
+        gl._bat._vbat_now = lambda v_=r_[1]: gl._bat._vbat_pct(v_)
+        gl._bat.vbat_tick(0)
         if hm_ >= 14 * 60 + 2:
-            known_.append((r_[0][9:13], gl._vbat_left() is not None))
+            known_.append((r_[0][9:13], gl._bat._vbat_left() is not None))
     _vh["day"] = known_
     _vb_reset()
     cut_ = []
@@ -146,10 +146,10 @@ try:
             + [3.83 - 0.0024 * k_ for k_ in range(25)])
     for i_, v_ in enumerate(seq_):
         _vh_up[0] = 60 * i_
-        gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
-        gl.vbat_tick(0)
+        gl._bat._vbat_now = lambda v_=round(v_, 2): gl._bat._vbat_pct(v_)
+        gl._bat.vbat_tick(0)
         if i_ in (29, 30 + 10, 30 + 11, 30 + 24):
-            cut_.append((gl._vbat_left(), gl._vb_rise[0]))
+            cut_.append((gl._bat._vbat_left(), gl._bat._vb_rise[0]))
     _vh["cut"] = cut_
     _vb_reset()
     top_ = []
@@ -157,13 +157,13 @@ try:
             + [4.00 - 0.005 * k_ for k_ in range(25)])
     for i_, v_ in enumerate(seq_):
         _vh_up[0] = 60 * i_
-        gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
-        gl.vbat_tick(0)
+        gl._bat._vbat_now = lambda v_=round(v_, 2): gl._bat._vbat_pct(v_)
+        gl._bat.vbat_tick(0)
         if i_ in (29, 30, 30 + 11, 30 + 24):
-            top_.append((gl._vbat_left(), gl._vb_rise[0]))
+            top_.append((gl._bat._vbat_left(), gl._bat._vb_rise[0]))
     _vh["top"] = top_
 finally:
-    gl.uptime_s, gl._vbat_now = _vh_saved
+    gl.uptime_s, gl._bat._vbat_now = _vh_saved
     _vb_reset()
 _vh_first = next((hm_ for hm_, k_ in _vh["day"] if k_), None)
 check("VBAT-UNPLUG-HOLD: off the charger the hold after its lift ends: on 2026-11-28 "
@@ -194,7 +194,7 @@ check("VBAT-UNPLUG-HOLD: off the charger the hold after its lift ends: on 2026-1
 # sets it, from its second sample, and it holds all along
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-25.json")) as f:
     _vr_tail = [r_[1] for r_ in json.load(f)["rows"]][-40:]
-_vr_saved = (gl.uptime_s, gl._vbat_now)
+_vr_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vr_up = [0]
 gl.uptime_s = lambda now=None: _vr_up[0]
 _vr = {}
@@ -207,9 +207,9 @@ def _vr_run(seq):
     out = []
     for i_, v_ in enumerate(seq):
         _vr_up[0] = 60000 + 60 * i_
-        gl._vbat_now = lambda v_=round(v_, 2): gl._vbat_pct(v_)
-        gl.vbat_tick(0)
-        out.append((gl._vb_rise[0], gl._vbat_left()))
+        gl._bat._vbat_now = lambda v_=round(v_, 2): gl._bat._vbat_pct(v_)
+        gl._bat.vbat_tick(0)
+        out.append((gl._bat._vb_rise[0], gl._bat._vbat_left()))
     return out
 
 
@@ -223,7 +223,7 @@ try:
                            for i_ in range(70)])
     _vr["charger"] = _vr_run(_vr_tail + [3.60 + 0.002 * k_ for k_ in range(40)])
 finally:
-    gl.uptime_s, gl._vbat_now = _vr_saved
+    gl.uptime_s, gl._bat._vbat_now = _vr_saved
     _vb_reset()
 
 
@@ -273,7 +273,7 @@ check("VBAT-RISE-LOAD: the charger's lift of 2026-11-25 (+180 mV at 17 %) holds 
 # the inputs' (V on VBAT_OCV, back in mV: _vbat_mv), not the output's
 with open(os.path.join(ROOT, "tests", "vbat_discharge_2026-11-28.json")) as f:
     _vs_dis = [r_[1] for r_ in json.load(f)["rows"]]
-_vs_saved = (gl.uptime_s, gl._vbat_now, gl._say)
+_vs_saved = (gl.uptime_s, gl._bat._vbat_now, gl._say)
 _vs_up = [0]
 _vs_said = []
 gl.uptime_s = lambda now=None: _vs_up[0]
@@ -288,21 +288,21 @@ def _vs_run(seq, t0=60000):
     del _vs_said[:]
     for i_, v_ in enumerate(seq):
         _vs_up[0] = t0 + 60 * i_
-        gl._vbat_now = (lambda: None) if v_ is None else (
-            lambda v_=round(v_, 3): gl._vbat_pct(v_))
-        gl.vbat_tick(0)
+        gl._bat._vbat_now = (lambda: None) if v_ is None else (
+            lambda v_=round(v_, 3): gl._bat._vbat_pct(v_))
+        gl._bat.vbat_tick(0)
     return [(t_ - t0, l_) for t_, l_ in _vs_said]
 
 
 def _vs_mv(v):
     """v V as a sample keeps it (its per cent) back in mV, as a jump is
     measured."""
-    return gl._vbat_mv(gl._vbat_pct(round(v, 3)))
+    return gl._bat._vbat_mv(gl._bat._vbat_pct(round(v, 3)))
 
 
 def _vs_v(v):
     """v V as a line says it (its per cent on VBAT_OCV)."""
-    return "%.2f" % gl._vbat_v(gl._vbat_pct(round(v, 3)))
+    return "%.2f" % gl._bat._vbat_v(gl._bat._vbat_pct(round(v, 3)))
 
 
 def _vs_off(seq, t, again=None, since=0):
@@ -319,7 +319,7 @@ def _vs_knees(seq, since):
     """[(t s, its line)] of seq's samples from since on (none started the
     history again) a jump down under VBAT_KNEE: off the median of the 3
     before by more than VBAT_JUMP_MV, that median at VBAT_KNEE or under."""
-    p_ = [gl._vbat_pct(round(x_, 3)) for x_ in seq]
+    p_ = [gl._bat._vbat_pct(round(x_, 3)) for x_ in seq]
     out_ = []
     for i_ in range(since + 3, len(seq)):
         d_ = _vs_off(seq, 60 * i_, again=1, since=since)
@@ -363,16 +363,16 @@ try:
     for k_ in ("jump", "topup", "climb", "over", "top"):
         _vs[k_] = _vs_run(_vs_seq[k_])
     _vs["none"] = _vs_run([3.70] * 5 + [None] * 3 + [3.70] * 2 + [None])
-    _vs["none_more"] = getattr(gl, "_vb_said", {}).get("none")
+    _vs["none_more"] = getattr(gl._bat, "_vb_said", {}).get("none")
     _vs["flap"] = _vs_run([4.08, 4.05] * 15)
-    _vs["flap_more"] = getattr(gl, "_vb_said", {}).get("off")
+    _vs["flap_more"] = getattr(gl._bat, "_vb_said", {}).get("off")
     _vs["dis"] = _vs_run(_vs_dis)
-    _vs["dis_left"] = gl._vbat_left()
+    _vs["dis_left"] = gl._bat._vbat_left()
     _vs["day"] = _vs_run(_vs_seq["day"])
     _vs["none_end"] = _vs_run(_vs_seq["none_end"])
     _vs["none_then"] = _vs_run(_vs_seq["none_then"])
 finally:
-    gl.uptime_s, gl._vbat_now, gl._say = _vs_saved
+    gl.uptime_s, gl._bat._vbat_now, gl._say = _vs_saved
     _vb_reset()
 _vs_n = [1 + int((re.search(r"\(\+(\d+) more\)$", l_) or [0, 0])[1])
          for _, l_ in _vs["flap"]]
@@ -461,7 +461,7 @@ check("VBAT-SAY: the measured discharge of 2026-11-28 writes 3 lines (off the "
 # (VBAT_JUMP_MV): ten seeds of 12 mV noise, no reset in 65 min, the time left
 # known from 10 min on (the noise can flatten the first fit for a minute)
 import random as _vf_random
-_vf_saved = (gl.uptime_s, gl._vbat_now)
+_vf_saved = (gl.uptime_s, gl._bat._vbat_now)
 _vf_up = [1000]
 gl.uptime_s = lambda now=None: _vf_up[0]
 _vf = []
@@ -473,14 +473,14 @@ try:
         for i_ in range(65):
             _vf_up[0] = 1000 + 60 * i_
             v_ = 3.56 - 0.0024 * i_ + rnd_.gauss(0, 0.012)
-            gl._vbat_now = lambda v_=v_: gl._vbat_pct(round(v_, 2))
-            m_ = len(gl._vb_hist)
-            gl.vbat_tick(0)
-            n_ += len(gl._vb_hist) == 1 and m_ > 1
-            k_ += i_ >= 11 and gl._vbat_left() is not None
+            gl._bat._vbat_now = lambda v_=v_: gl._bat._vbat_pct(round(v_, 2))
+            m_ = len(gl._bat._vb_hist)
+            gl._bat.vbat_tick(0)
+            n_ += len(gl._bat._vb_hist) == 1 and m_ > 1
+            k_ += i_ >= 11 and gl._bat._vbat_left() is not None
         _vf.append((n_, k_))
 finally:
-    gl.uptime_s, gl._vbat_now = _vf_saved
+    gl.uptime_s, gl._bat._vbat_now = _vf_saved
     _vb_reset()
 check("VBAT-FLAT: 12 mV of noise where a point is 4-5 mV starts no new history "
       "(ten seeds, 65 min), the time left known from 10 min on",
@@ -489,18 +489,18 @@ check("VBAT-FLAT: 12 mV of noise where a point is 4-5 mV starts no new history "
 # VBAT-INVERSE: _vbat_v, what a jump is measured in, is _vbat_pct's inverse:
 # every per cent back and forth is itself, the table strictly falls, 100 %
 # and over is its top, 0 % and under its bottom
-_vi = [gl._vbat_v(p_) for p_ in range(101)]
+_vi = [gl._bat._vbat_v(p_) for p_ in range(101)]
 check("VBAT-INVERSE: _vbat_v(p) back through _vbat_pct is p for 0-100 %, "
       "VBAT_OCV strictly falls, the ends clamp; every whole per cent is a whole mV "
       "(_vbat_mv, what a jump is measured in)",
-      [gl._vbat_pct(round(v_, 4)) for v_ in _vi] == list(range(101))
+      [gl._bat._vbat_pct(round(v_, 4)) for v_ in _vi] == list(range(101))
       and all(a_ < b_ for a_, b_ in zip(_vi, _vi[1:]))
       and all(a_ > b_ for a_, b_ in zip(gl.VBAT_OCV, gl.VBAT_OCV[1:]))
-      and gl._vbat_v(100) == gl._vbat_v(130) == gl.VBAT_OCV[0]
-      and gl._vbat_v(0) == gl._vbat_v(-5) == gl.VBAT_OCV[-1]
-      and abs(gl._vbat_v(95) - 4.000) < 1e-9
-      and [gl._vbat_mv(p_) for p_ in range(101)] == [int(round(v_ * 1000)) for v_ in _vi]
-      and all(type(gl._vbat_mv(p_)) is int for p_ in range(101))
+      and gl._bat._vbat_v(100) == gl._bat._vbat_v(130) == gl.VBAT_OCV[0]
+      and gl._bat._vbat_v(0) == gl._bat._vbat_v(-5) == gl.VBAT_OCV[-1]
+      and abs(gl._bat._vbat_v(95) - 4.000) < 1e-9
+      and [gl._bat._vbat_mv(p_) for p_ in range(101)] == [int(round(v_ * 1000)) for v_ in _vi]
+      and all(type(gl._bat._vbat_mv(p_)) is int for p_ in range(101))
       and all(abs(v_ * 1000 - round(v_ * 1000)) < 1e-6 for v_ in _vi),
       repr(_vi[::10]))
 
