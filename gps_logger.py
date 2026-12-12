@@ -71,6 +71,11 @@ WEB_TOKEN_LEN = (8, 64)                  # its length, at least and at most
 _web_tok_bad = [False]                   # one in .env refused: all closed
 WEB_AWAY = False                         # .env WEB_AWAY=1: keep the radio on
                                          # for the page on the other networks too
+MAP_TILES = None                         # .env MAP_TILES: the page's tile URL
+MAP_GEOCODE = None                       # .env MAP_GEOCODE: its reverse geocoder
+                                         # (None: the page's own default, "":
+                                         # off; status.json map_tiles/map_geocode)
+MAP_URL_MAX = 200                        # characters of either, at most
 
 # The Heltec Wireless Tracker (ESP32-S3, boards/GPS_LOGGER_S3): its UC6580 is on
 # the board, UART1 on GPIO34 (TX) / GPIO33 (RX), powered by the Vext rail (GPIO3
@@ -2672,6 +2677,7 @@ def wifi_start(env=None):
             CPU_MHZ_UPLOAD = 80
     _set_freq(CPU_MHZ)
     _web_env(env)
+    _map_env(env)
     _ota_env(env)
     _ntp_env(env)
     _up_env(env)                         # (after GEO_URL: its TLS note)
@@ -9238,6 +9244,48 @@ def _sv_list():
     return sorted(st["svs"], key=lambda v: (not v[4], -v[1], v[6] or 0,
                                             v[0]))
 
+# the characters a map URL may have: no quote, <, >, space, backslash or #
+# (the page puts MAP_TILES into an <img src="..."> as it is)
+_MAP_URL_OK = ":/._~-%?&=+,;@!$*()"
+
+def _map_url(env, key, slash=False):
+    """A MAP_TILES / MAP_GEOCODE value: an http(s) URL of plain characters
+    (_MAP_URL_OK) up to MAP_URL_MAX, ending in "/" with slash (the tiles:
+    z/x/y.png is added); "0" or "off" turns it off (""); unset or refused:
+    None, the page's own default (a diag line says why)."""
+    v = _plain(env.get(key))
+    if not v:
+        return None
+    if v.lower() in ("0", "off"):
+        return ""
+    if (len(v) > MAP_URL_MAX
+            or not (v.startswith("https://") or v.startswith("http://"))
+            or len(v) <= v.find("://") + 3
+            or slash and not v.endswith("/")
+            or not all(_ok_char(c, _MAP_URL_OK) for c in v)):
+        _env_refused(key, "not an http(s) URL%s of up to %d plain characters"
+                     % (" ending in /" if slash else "", MAP_URL_MAX),
+                     "the page's default")
+        return None
+    return v
+
+def _map_env(env):
+    """MAP_TILES and MAP_GEOCODE in .env: where the status page gets its
+    map tiles and the address of the position (sent in status.json only
+    when set; the page keeps its own defaults without them)."""
+    global MAP_TILES, MAP_GEOCODE
+    MAP_TILES = _map_url(env, "MAP_TILES", True)
+    MAP_GEOCODE = _map_url(env, "MAP_GEOCODE")
+
+def _map_json():
+    """status.json's map_tiles / map_geocode, only those .env set."""
+    out = ""
+    if MAP_TILES is not None:
+        out += ',"map_tiles":' + json.dumps(MAP_TILES)
+    if MAP_GEOCODE is not None:
+        out += ',"map_geocode":' + json.dumps(MAP_GEOCODE)
+    return out
+
 def _web_json_parts(rows, svs, diag=False):
     """The JSON in small pieces (no 8 KB string and its encoded copy).
     rows, svs: _web_rows() and _sv_list(), built by _web_status before
@@ -9246,7 +9294,7 @@ def _web_json_parts(rows, svs, diag=False):
     lines only with diag (/status.json?diag): the page reads the whole
     log from /diag, and every poll read the tail for nothing."""
     yield '{"device":' + json.dumps(DEVICE_ID) + ',"refresh_s":%d' % (
-        WEB_REFRESH)
+        WEB_REFRESH) + _map_json()
     for key, v in rows:
         if isinstance(v, float) and not math.isfinite(v):
             v = None                     # (json.dumps writes inf, nan: no JSON)

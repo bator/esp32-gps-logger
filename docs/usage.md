@@ -251,6 +251,7 @@ last lines of the diagnostic log (the page itself reads the whole log, below).
 
 | Field | Meaning |
 |-------|---------|
+| `map_tiles`, `map_geocode` | `.env`'s [`MAP_TILES` / `MAP_GEOCODE`](setup.md), only when set (`""`: off): the page's map tiles and its reverse geocoder instead of its own |
 | `fix`, `sats` | Fix and satellites seen/used ("used" from the satellite list: GGA stops at 12) |
 | `satellites`, `satellites_age_s` | The satellite list (system and number, e.g. `GPS 7`, `Galileo 11`, `BeiDou 22`, `GLONASS 3`; signal in dBHz, elevation, azimuth, used) and its age; none once it is 2 min old (two `SV_POLL`), so a silent receiver's last sky is not shown as live |
 | `hdop` | HDOP |
@@ -293,7 +294,8 @@ day sit beside the map (on a phone the map comes first):
 - the *now* block: moving or standing still (the track's last minute, or
   the board's own `stay`), the fix and the satellites used of those in
   view; the address of the position from Atlas' Photon
-  (`atlas.crusand.org/api/v1/photon/reverse`, asked again only after 25 m
+  (`atlas.crusand.org/api/v1/photon/reverse`, or `.env`'s `MAP_GEOCODE`;
+  asked again only after 25 m
   and 20 s) with district and city; how long it has been here, the speed,
   the accuracy (HDOP x 2.5 m) and the age of the last fix; the coordinates
   (N/S, E/W) under them;
@@ -315,7 +317,8 @@ day sit beside the map (on a phone the map comes first):
   in a line, no row of zeros;
 - the map: OSM-carto in its own colours (through the homelab Atlas tile
   proxy, `atlas.crusand.org/tiles/geoapify/`, which answers pages on a
-  private-network address such as the board's), the shown day's track
+  private-network address such as the board's; `.env`'s `MAP_TILES`
+  replaces it), the shown day's track
   fitted into it, a blue dot with an accuracy ring and, while moving, a cone
   the way it goes; without a fix it says `NO FIX` in the middle.
 

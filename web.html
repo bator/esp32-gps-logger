@@ -229,10 +229,12 @@ var UERE = 2.5;                         // m per HDOP unit for the accuracy ring
 var ZOOM = 17, FIT_X = 36;              // px kept free at the map's sides
 // the map tiles: OSM-carto through the homelab Atlas proxy (CT 146 adds the
 // Geoapify key; Cloudflare caches the tiles); it answers pages on a
-// private-network address, as the board's is
+// private-network address, as the board's is. .env MAP_TILES replaces it
+// (status.json map_tiles, "" for no tiles: hosts())
 var TILES = "https://atlas.crusand.org/tiles/geoapify/";
 // the address of the position: Atlas' Photon (reverse geocoding), asked
-// again only after ADDR_M metres and ADDR_S seconds
+// again only after ADDR_M metres and ADDR_S seconds. .env MAP_GEOCODE
+// replaces it (status.json map_geocode, "" for no addresses: hosts())
 var ADDR = "https://atlas.crusand.org/api/v1/photon/reverse";
 var ADDR_M = 25, ADDR_S = 20;
 var GPS_OK_S = 3, GPS_SILENT_S = 10;   // s since the last whole NMEA sentence: amber, red
@@ -1091,7 +1093,7 @@ function placeGot(q, name) {
   trackPaint();
 }
 function placeNext() {
-  if (placeBusy || !placeQ.length || Date.now() < placeOff) return;
+  if (!ADDR || placeBusy || !placeQ.length || Date.now() < placeOff) return;
   var q = placeQ[0], x = new XMLHttpRequest();
   var failed = function () {
     placeBusy = false;
@@ -1327,6 +1329,12 @@ function dayBefore() {
 // The map: tiles around the position, rebuilt only when the centre tile
 // changes; the fraction moves the layer (no reload every poll)
 var mapKey = "", trkKey = "", mapD = null;
+// the board's MAP_TILES / MAP_GEOCODE (sent only when .env sets them; ""
+// turns the tiles or the addresses off): a new tile URL draws the map anew
+function hosts(d) {
+  if (typeof d.map_tiles === "string" && d.map_tiles !== TILES) { TILES = d.map_tiles; mapKey = ""; }
+  if (typeof d.map_geocode === "string") ADDR = d.map_geocode;
+}
 function placeMap(d) {
   mapD = d;
   var el = $("map"), p = posOf(d), fix = !!p;
@@ -1357,7 +1365,7 @@ function placeMap(d) {
   if (fix) nowPaint(d, lat, lon);
   if (key !== mapKey) {
     var h = "";
-    for (var dx = -nx; dx <= nx; dx++) for (var dy = -ny; dy <= ny; dy++)
+    if (TILES) for (var dx = -nx; dx <= nx; dx++) for (var dy = -ny; dy <= ny; dy++)
       h += '<img alt="" src="' + TILES + z + "/" + (t.x + dx) + "/" + (t.y + dy) +
         '.png" style="left:' + dx * 256 + "px;top:" + dy * 256 + 'px">';
     box.innerHTML = h;
@@ -1447,7 +1455,7 @@ function nowCard(d, addr, h, coords) {
 var addr = {at: null, t: 0, a: null, busy: false};
 function addrLoad(lat, lon) {
   var me = [0, lat, lon];
-  if (addr.busy || addr.at && metres(addr.at, me) < ADDR_M || Date.now() - addr.t < ADDR_S * 1000) return;
+  if (!ADDR || addr.busy || addr.at && metres(addr.at, me) < ADDR_M || Date.now() - addr.t < ADDR_S * 1000) return;
   var x = new XMLHttpRequest();
   addr.busy = true;
   addr.t = Date.now();
@@ -1522,6 +1530,7 @@ function tick() {
       boardDays = d.days || [];
       boardSpans = d.day_span || {};
       navPaint();
+      hosts(d);
       placeMap(d);
       placeNext();                      // (a place asked in vain: again after PLACE_WAIT)
       if (histDue()) histLoad();
