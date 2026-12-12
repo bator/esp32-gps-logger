@@ -15,7 +15,7 @@ LittleFS leaves) and at each write, rename, remove and set_boot; a run
 that never settles in 12 boots is a fault too. crash: the new build
 crashes at its first run.
 
-Runs the suite's harness (tests/test_gps_logger.py up to "# FLASH-CACHE:"),
+Runs the suite's harness (tests/test_gps_logger.py up to "# The checks themselves", before tests/suite/),
 CPython only. Not deployed."""
 import builtins
 import json
@@ -29,7 +29,7 @@ _TEST = os.path.join(_HERE, "test_gps_logger.py")
 with open(_TEST, encoding="utf-8") as _f:
     _src = _f.read()
 _H = {"__file__": _TEST, "__name__": "ota_cutsim_harness"}
-exec(compile(_src[:_src.index("\n# FLASH-CACHE:")], _TEST, "exec"), _H)
+exec(compile(_src[:_src.index("\n# The checks themselves")], _TEST, "exec"), _H)
 _H["_run_ended"].append(1)               # (the harness's summary: not a run)
 gl, _gboot, _reset_cause, _clock = _H["gl"], _H["_gboot"], _H["_reset_cause"], _H["_clock"]
 import hashlib as _hl  # noqa: E402

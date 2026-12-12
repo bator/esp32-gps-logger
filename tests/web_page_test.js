@@ -7,7 +7,11 @@ const fs = require("fs");
 const vm = require("vm");
 const html = fs.readFileSync(process.argv[2], "utf8");
 const src = html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"));
-const ctx = {};
+// one set clock for view() here and the stub page below: PAGE-DOM compares
+// their boxes, which show clock times (HH:MM), so a minute that turns between
+// the two would fail it
+const T0 = {now: Date.now()};
+const ctx = {Date: clockDate(T0)};
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 const text = fs.readFileSync(0, "utf8");
@@ -73,7 +77,7 @@ const imgs = (h) => (h.match(/<img /g) || []).length;
 // the status requests only (the day history has its own: /hist)
 const st = (p) => p.xhrs.filter((x) => x.url === "/status.json");
 const dom = {};
-let p = page(1600);
+let p = page(1600, clockDate(T0));
 dom.first = p.xhrs.length === 1 && p.xhrs[0].url === "/status.json";
 p.xhrs[0].responseText = text;
 p.xhrs[0].onload();

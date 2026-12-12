@@ -147,13 +147,14 @@ mkdir -p "$OUT"
 # what goes into the image (and the page): a change or an untracked one of
 # these is "-dirty" (--untracked-files=no let an untracked gps_*.py through
 # under a clean commit's name)
-SRC_FILES="gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py web.html"
+SRC_FILES="gps_logger.py gps_clock.py gps_receiver.py gps_route.py gps_boot.py gps_tft.py gps_tft_font.py web.html"
 # shellcheck disable=SC2086
 src_sum() { cat $SRC_FILES | sha256sum | cut -d" " -f1; }
 SRC_SUM=$(src_sum)                        # (before the copies below)
 cp gps_logger.py "$OUT/gps_logger.py"
 cp gps_clock.py "$OUT/gps_clock.py"
 cp gps_receiver.py "$OUT/gps_receiver.py"
+cp gps_route.py "$OUT/gps_route.py"
 cp gps_boot.py "$OUT/gps_boot.py"
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD=$(git log -1 --format=%ct 2>/dev/null || echo 0)
@@ -179,14 +180,16 @@ freeze("\$(PORT_DIR)/modules")
 module("gps_logger.py", base_path="$OUT", opt=3)
 module("gps_clock.py", base_path="$OUT", opt=3)
 module("gps_receiver.py", base_path="$OUT", opt=3)
+module("gps_route.py", base_path="$OUT", opt=3)
 module("gps_frozen.py", base_path="$OUT")
 module("gps_boot.py", base_path="$OUT", opt=3)
 module("gps_tft.py", base_path="$OUT", opt=3)
 module("gps_tft_font.py", base_path="$OUT", opt=3)
 EOF
-# the display's code, gps_boot.py, gps_clock.py and gps_receiver.py, in the
-# marker too (tools/firmware.py: what each field hashes; deploy.sh compares
-# them with it; an older marker without TFT, BOOT, CLOCK or RX still passes)
+# the display's code, gps_boot.py, gps_clock.py, gps_receiver.py and
+# gps_route.py, in the marker too (tools/firmware.py: what each field hashes;
+# deploy.sh compares them with it; an older marker without TFT, BOOT, CLOCK,
+# RX or ROUTE still passes)
 python3 tools/firmware.py marker >> "$OUT/gps_frozen.py"
 cp gps_tft.py gps_tft_font.py "$OUT/"
 

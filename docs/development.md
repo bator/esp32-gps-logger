@@ -66,23 +66,25 @@ every pull request:
   suite removes every temporary directory it made when it ends
   (`KEEP_TMP=1` keeps them to look at after a failure).
 - `mpy-cross` 1.29 for `xtensawin` on every frozen module (`gps_logger.py`,
-  `gps_clock.py`, `gps_receiver.py`, `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`) and `main.py`. The firmware
+  `gps_clock.py`, `gps_receiver.py`, `gps_route.py`, `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`) and `main.py`. The firmware
   itself (ESP-IDF, `boards/GPS_LOGGER_S3`) is not built in CI: a board or
   freeze-manifest breakage shows at the next local `tools/build_firmware.sh`.
 - Every action pinned by commit SHA, `pyflakes`, `mpy-cross` and Pillow by
   exact version; the MicroPython cache key includes the workflow's hash (a
   changed build recipe builds anew).
-- `pyflakes` on every Python file: `gps_logger.py`, `gps_clock.py`, `gps_receiver.py`,
-  `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`, `main.py`, `tools/` and `tests/`.
+- `pyflakes` on every Python file: `gps_logger.py`, `gps_clock.py`, `gps_receiver.py`, `gps_route.py`,
+  `gps_boot.py`, `gps_tft.py`, `gps_tft_font.py`, `main.py`, `tools/` and `tests/`;
+  the suite itself through `tests/suite_lint.py` (see below).
 - `shellcheck deploy.sh tools/build_firmware.sh`.
 
 The same locally:
 
 ```bash
 .venv/bin/pip install "pyflakes==4.1.0" "mpy-cross==1.29.0.post2" "pillow==11.0.0"
-.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools tests
+.venv/bin/python -m pyflakes gps_logger.py gps_clock.py gps_receiver.py gps_route.py gps_boot.py gps_tft.py gps_tft_font.py main.py tools $(ls tests/*.py | grep -v '^tests/test_gps_logger.py$')
+.venv/bin/python tests/suite_lint.py
 shellcheck deploy.sh tools/build_firmware.sh
-for m in gps_logger gps_clock gps_receiver gps_boot gps_tft gps_tft_font main; do .venv/bin/python -m mpy_cross -O3 -march=xtensawin -o /tmp/$m.mpy $m.py; done
+for m in gps_logger gps_clock gps_receiver gps_route gps_boot gps_tft gps_tft_font main; do .venv/bin/python -m mpy_cross -O3 -march=xtensawin -o /tmp/$m.mpy $m.py; done
 MICROPYTHON=/path/to/micropython MICROPYTHON_F32=/path/to/micropython-f32 \
     python3 tests/test_gps_logger.py
 ```
@@ -94,3 +96,46 @@ MicroPython v1.29.0 tree.
 
 `tests/device_bench.py` is an optional on-device timing probe; nothing under
 `tests/` is copied to the board.
+
+## The suite's files
+
+`tests/test_gps_logger.py` is the harness (the fakes for `machine`,
+`network`, the UART and the clock, `check()`, the summary) and the runner:
+the checks are in `tests/suite/NN_*.py`, which it runs in order in its own
+namespace, as the one script they were cut from (each part sees what the
+parts before it defined and set, so they run only through the runner, and
+only in that order). `tests/suite/README.md` says what each part holds.
+`tests/suite_lint.py` runs pyflakes on the harness, the parts and the
+runner's own loop and exit after them as one source (every line of
+`tests/test_gps_logger.py` and `tests/suite/`, none twice), with each
+message at its own file and line; pyflakes on a part
+alone would call every name of the harness undefined.
+`tests/track_fuzz.py` and `tests/ota_cutsim.py` run the harness alone (up
+to `# The checks themselves`).
+
+## A module split out of the logger
+
+`gps_route.py` (today's route on the display) is the first part of
+`gps_logger.py` moved into a module of its own, and the pattern for the
+next ones. What it needs of the logger (its `log`, the clock, `free()`,
+the display's error counts, `os` and `open`) it reads through `L`, the
+logger module, which `gps_logger` binds at its import
+(`_rtm.L = sys.modules[__name__]`): read at call time, a test's
+`gl.free = ...` or `gl.open = ...` reaches it as it reached the code
+when it was in the logger. The logger re-exports only what it calls
+itself (`_Rt`, `_rt_feed`, `_rt_trip`, `_rt_start`, `_rt_tick`,
+`_rt_bad`); a test that replaces something the route calls inside itself
+(`_rt_line`, `_rt_project`, `ROUTE_FILE`) sets it on the route module,
+`gl._rtm` / `hl._rtm`. Each copy of the logger a test loads gets its own
+route module (`_logger_copy` in the harness, `_reload_logger` reloads
+it), as it gets its own receiver: one shared module would follow
+whichever copy bound it last.
+
+A new frozen module goes into every list that names them:
+`tools/build_firmware.sh` (`SRC_FILES`, the copy, the manifest),
+`tools/firmware.py` (`MARKER`: a field of its own), `deploy.sh` (`FILES`,
+the `-O3` loop, the frozen marker's fields, the stray files it removes),
+`OTA_SHADOW` in both `gps_logger.py` and `gps_boot.py`, the workflow's
+pyflakes and mpy-cross lines, and the tests of each
+(`tests/suite/03_build_deploy_diag.py`, FW-RECIPE).
+
