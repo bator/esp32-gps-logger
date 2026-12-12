@@ -152,7 +152,7 @@ VENV=../venv ./deploy.sh         # python, pip and mpremote from another venv
 The script first makes everything it sends, in a temporary directory and
 before it talks to the board (a local failure, such as a page
 `tools/web_min.py` refuses, then stops it with the board untouched): it
-compiles `gps_logger.py`, `gps_clock.py` and `gps_receiver.py` to `.mpy`
+compiles `gps_logger.py`, `gps_clock.py`, `gps_receiver.py` and `gps_route.py` to `.mpy`
 (sent only when the firmware has no frozen logger). Then it asks the board
 what it is (anything but the Heltec is refused: `Unsupported board`) and
 checks the free flash (it stops with `Not
@@ -160,7 +160,7 @@ enough free flash` when the new files would not fit next to the old ones).
 It makes `web.html.gz` with `tools/web_min.py` (~25 KB instead of the ~88 KB
 `web.html`: comments and indentation out, gzipped with the firmware's 4 KB
 window, `WEB_GZ_WBITS`: see the [status page](usage.md#status-page)) and copies
-`gps_logger.mpy`, `gps_clock.mpy`, `gps_receiver.mpy`, the display's `gps_tft.mpy` and `gps_tft_font.mpy`, `main.py` and the status page, only as `web.html.gz`, as
+`gps_logger.mpy`, `gps_clock.mpy`, `gps_receiver.mpy`, `gps_route.mpy`, the display's `gps_tft.mpy` and `gps_tft_font.mpy`, `main.py` and the status page, only as `web.html.gz`, as
 `<name>.dpl`, checks their size and SHA-256 on the board, and only then
 renames them over the old files, `main.py` last, removing an old plain
 `/web.html` in the same step (~90 KB of flash back). A swap cut part way
@@ -227,7 +227,7 @@ Freezing does not stop the Python heap from growing into the IDF heap
 (MicroPython's split heap stays on); it leaves so much of the 96 KB heap
 free that an allocation rarely has to.
 
-The logger, `gps_clock.py`, `gps_receiver.py`, `gps_boot.py` and the display's modules are compiled with
+The logger, `gps_clock.py`, `gps_receiver.py`, `gps_route.py`, `gps_boot.py` and the display's modules are compiled with
 `-O3` (`opt=3` in the build's manifest, `-O3` in `deploy.sh`): their line
 numbers stay out of the bytecode, ~10 KB of the logger's ~98 KB. The cost: a
 traceback on the USB console no longer says where (each frame reads `line 1`,
@@ -245,17 +245,20 @@ second, so the board may not boot an app afterwards. The ROM download mode
 over USB is never touched: run `--flash` again, or write the backup back
 with the `esptool.py` command it prints (with the second slot running, the
 board still boots that one). Run `./deploy.sh` right after: it
-removes the old `gps_logger.mpy`, `gps_clock.mpy` and `gps_receiver.mpy` (until then they shadow the
-frozen modules and run as before) and any stray `gps_logger.py`, `gps_clock.py` or `gps_receiver.py` (`''` comes first in
+removes the old `gps_logger.mpy`, `gps_clock.mpy`, `gps_receiver.mpy` and `gps_route.mpy` (until then they shadow the
+frozen modules and run as before) and any stray `gps_logger.py`, `gps_clock.py`, `gps_receiver.py` or `gps_route.py` (`''` comes first in
 `sys.path`), and clears the boot-fail counter. Right after esptool's reset
 the raw REPL may not answer for a while; if `deploy.sh` cannot reach the
 board, run it again.
 
 The firmware also freezes `gps_clock.py`, the Clock (date maths, the one test
 of a real UTC time, Stamps and Anchors), `gps_receiver.py`, the Receiver (the
-UC6580's UART, the NMEA, the seconds it publishes in `st`; the logger imports
-both, so a plain board gets a `gps_clock.mpy` and a `gps_receiver.mpy` beside
-`gps_logger.mpy`), and `gps_boot.py`: the logger's start itself
+UC6580's UART, the NMEA, the seconds it publishes in `st`), `gps_route.py`,
+today's route on the display (split out of the logger: it reads the logger's
+state through the logger module, bound to it at the import); the logger
+imports all three, so a plain board gets a `gps_clock.mpy`, a
+`gps_receiver.mpy` and a `gps_route.mpy` beside `gps_logger.mpy`, and
+`gps_boot.py`: the logger's start itself
 (`gps_boot.start()`: the boot-bypass pin, the boot-fail counter and retry,
 the OTA glue before the import), which `main.py` only calls. Frozen, its
 code is not compiled into the heap at every boot, and an OTA brings a new
@@ -264,17 +267,18 @@ needs `./deploy.sh`. `main.py` starts the logger itself on a plain
 firmware and with an older frozen `gps_boot` without `start()` (the old
 firmware after a rollback). And it carries a small `gps_frozen` module with the
 commit (`-dirty` when the tree had uncommitted changes), the BUILD time and
-five SHA-256s: `SHA` of the frozen `gps_logger.py`, `TFT` of `gps_tft.py` +
+six SHA-256s: `SHA` of the frozen `gps_logger.py`, `TFT` of `gps_tft.py` +
 `gps_tft_font.py` (cat'ed in that order), `BOOT` of `gps_boot.py`, `CLOCK`
-of `gps_clock.py` and `RX` of `gps_receiver.py`. When `deploy.sh` finds it, it
-copies only `main.py` and the page and removes a stray `gps_logger.mpy`,
-`gps_clock.mpy` and `gps_receiver.mpy`, but first
+of `gps_clock.py`, `RX` of `gps_receiver.py` and `ROUTE` of `gps_route.py`.
+When `deploy.sh` finds it, it copies only `main.py` and the page and removes
+a stray `gps_logger.mpy`, `gps_clock.mpy`, `gps_receiver.mpy` and
+`gps_route.mpy`, but first
 compares them with the repo's files:
 when `SHA` differs (or a firmware built before it was recorded) it stops and
 asks for `tools/build_firmware.sh --flash`, naming the file that differs
 (`gps_logger.py`, `gps_tft.py / gps_tft_font.py`, `gps_boot.py`,
-`gps_clock.py` or `gps_receiver.py`, the first in that order). A marker without
-`TFT`, `BOOT`, `CLOCK` or `RX` (`tools/firmware.py` holds what each field hashes,
+`gps_clock.py`, `gps_receiver.py` or `gps_route.py`, the first in that order).
+A marker without `TFT`, `BOOT`, `CLOCK`, `RX` or `ROUTE` (`tools/firmware.py` holds what each field hashes,
 for both scripts; an older build, read as
 `-`) skips that comparison. A marker whose words are not plain
 (`A-Za-z0-9._-`) is no answer: it stops like a missing one. `FORCE=1
@@ -410,7 +414,7 @@ A refused manifest is one diagnostic line until a good one comes, and no
 unverified field goes into it (a commit with newlines wrote forged lines);
 any diag line is one line, cut at 320 bytes (`DIAG_CUT`; a status line
 runs to ~220). A `/gps_logger.mpy` or `.py`
-(or `/gps_clock.mpy`, `/gps_receiver.mpy`, `.py`) on flash (`FORCE_MPY=1`) would shadow the new firmware's frozen logger
+(or `/gps_clock.mpy`, `/gps_receiver.mpy`, `/gps_route.mpy`, `.py`) on flash (`FORCE_MPY=1`) would shadow the new firmware's frozen logger
 (`''` comes first in `sys.path`): on a frozen firmware the install moves
 it aside as `<name>.ota-old`, the valid new firmware deletes it, and
 after a rollback `main.py` puts it back before the import. One that does
