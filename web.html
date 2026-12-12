@@ -1331,6 +1331,8 @@ function dayBefore() {
 var mapKey = "", trkKey = "", mapD = null;
 // the board's MAP_TILES / MAP_GEOCODE (sent only when .env sets them; ""
 // turns the tiles or the addresses off): a new tile URL draws the map anew
+// (escaped where it goes into the markup: the board checks it, but a reply
+// rewritten on the way is plain http)
 function hosts(d) {
   if (typeof d.map_tiles === "string" && d.map_tiles !== TILES) { TILES = d.map_tiles; mapKey = ""; }
   if (typeof d.map_geocode === "string") ADDR = d.map_geocode;
@@ -1366,7 +1368,7 @@ function placeMap(d) {
   if (key !== mapKey) {
     var h = "";
     if (TILES) for (var dx = -nx; dx <= nx; dx++) for (var dy = -ny; dy <= ny; dy++)
-      h += '<img alt="" src="' + TILES + z + "/" + (t.x + dx) + "/" + (t.y + dy) +
+      h += '<img alt="" src="' + esc(TILES) + z + "/" + (t.x + dx) + "/" + (t.y + dy) +
         '.png" style="left:' + dx * 256 + "px;top:" + dy * 256 + 'px">';
     box.innerHTML = h;
     mapKey = key;
