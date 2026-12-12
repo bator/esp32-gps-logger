@@ -3,12 +3,12 @@
 
 
 
-_vfl_cs = (gl._diag_write, gl.wifi_stop, getattr(_vb_m, "ADC", None), RTC.mem)
+_vfl_cs = (gl._diag_write, gl._wf.wifi_stop, getattr(_vb_m, "ADC", None), RTC.mem)
 _vfl_cut = {}
 try:
     _vb_m.ADC = _VbAdc
     gl._diag_write = lambda ln: _vfl_cut.setdefault("ev", []).append(ln)
-    gl.wifi_stop = lambda: None
+    gl._wf.wifi_stop = lambda: None
     _vfl_cut["clean"] = _vfl_replay()
     _vfl_cut["clean_ev"] = _vfl_cut.pop("ev", [])
     _vfl_cut["noisy"] = []
@@ -19,7 +19,7 @@ except Exception as e_:
     import traceback
     traceback.print_exc()
 finally:
-    gl._diag_write, gl.wifi_stop, _a, RTC.mem = _vfl_cs
+    gl._diag_write, gl._wf.wifi_stop, _a, RTC.mem = _vfl_cs
     if _a is None:
         if hasattr(_vb_m, "ADC"):
             del _vb_m.ADC

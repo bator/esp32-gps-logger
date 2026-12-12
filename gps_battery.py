@@ -519,7 +519,7 @@ def _vbat_cut(v):
     sl = L.log.get("still")                # (None: no log yet, nothing held)
     if sl is not None and not sl["active"]:
         try:
-            if sl["last_home"] and L.at_home():
+            if sl["last_home"] and L._wf.at_home():
                 L._hold_drop(sl, L._still_held(sl))
         except Exception as e:
             rel = e
@@ -536,7 +536,7 @@ def _vbat_cut(v):
             "" if ok is False else " %r" % (ok,)),
         ", %d lines lost" % n if n else ""))
     try:
-        L.wifi_stop()
+        L._wf.wifi_stop()
     except Exception:
         pass
     if L._tft is not None:

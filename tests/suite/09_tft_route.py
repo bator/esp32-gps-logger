@@ -99,9 +99,9 @@ class _UcSys(_UcUart):
 
 hl._rcv.reset()
 hl._rcv.UC_SYS = None
-hl._gps_sys_env({"GPS_SYS": "h135155"})
+hl._wf._gps_sys_env({"GPS_SYS": "h135155"})
 _w = hl._rcv.UC_SYS
-hl._gps_sys_env({"GPS_SYS": "xyz"})
+hl._wf._gps_sys_env({"GPS_SYS": "xyz"})
 _bad = hl._rcv.UC_SYS
 hl._rcv.uart = _UcSys()
 hl._rcv.gps_setup()
@@ -202,9 +202,9 @@ try:
     hl.LOG_DIR = _se_td
     hl._rcv.reset()
     hl.log_reset()
-    hl.wifi_reset()
+    hl._wf.wifi_reset()
     hl.up_reset()
-    hl.wifi.update(state="offline", home=False)
+    hl._wf.wifi.update(state="offline", home=False)
     hl._rcv.uart = _UcUart()
     _clock[0] = (_clock[0] // 1000 + 1) * 1000
     _se_early = []
@@ -393,19 +393,19 @@ check("TFT-FONT: every glyph's offset and size add up, 16 levels (the design's f
 
 hl._rcv.reset()
 hl.log_reset()
-hl.wifi_reset()
+hl._wf.wifi_reset()
 hl.up_reset()
 hl.LOG_DIR = os.path.join(diag_dir, "gpx-h")
 os.makedirs(hl.LOG_DIR, exist_ok=True)
 hl.up["url"] = "https://x"
 hl.up["left"] = 1284
-hl.wifi["state"] = "off"
+hl._wf.wifi["state"] = "off"
 hl.st.update(date="2026-11-04", time="10:42:10", valid=True, lat=47.1, lon=18.4,
              pos_at=_clock[0], speed=46.6, hdop=0.968, used=22, view={"GP": 28},
              alt=182.4, rx=_clock[0], fixtype=3)
 _s1 = hl._tft_state(_clock[0])
 _s2 = hl._tft_state(_clock[0] + hl._rcv.STALE + 1)
-hl.wifi.update(state="connected", ssid="krumpli", rssi=-55, ip="192.168.1.60")
+hl._wf.wifi.update(state="connected", ssid="krumpli", rssi=-55, ip="192.168.1.60")
 hl.up["left"] = 0
 _s3 = hl._tft_state(_clock[0] + hl._rcv.STALE + 1)
 _lv = []
@@ -1389,7 +1389,7 @@ def _nask(reply, addr=None):
     return hl._ntp_ask()
 
 
-_n_sock, _n_build, _n_srv, _n_wifi = hl.socket, hl.FW_BUILD, hl.NTP_SERVER, hl.wifi["state"]
+_n_sock, _n_build, _n_srv, _n_wifi = hl.socket, hl.FW_BUILD, hl.NTP_SERVER, hl._wf.wifi["state"]
 hl.socket = _NtpMod
 hl.FW_BUILD = hl.EPOCH_DAYS * 86400 + _DAY - 86400 * 30
 _NtpMod.closed[:] = []
@@ -1420,9 +1420,9 @@ class _DnsUp(object):
         return hl.network.STAT_GOT_IP
 
 
-_dc_ssid = hl.wifi["ssid"]
-_dc_wl = hl.wifi["wlan"]
-hl.wifi["wlan"] = _DnsUp()
+_dc_ssid = hl._wf.wifi["ssid"]
+_dc_wl = hl._wf.wifi["wlan"]
+hl._wf.wifi["wlan"] = _DnsUp()
 _dc_ga = _NtpMod.getaddrinfo
 _dc_slow = [0]
 
@@ -1436,7 +1436,7 @@ _NtpMod.getaddrinfo = staticmethod(_dc_getaddrinfo)
 try:
     hl._dns.clear()
     hl._dns_bad.clear()
-    hl.wifi["ssid"] = "home"
+    hl._wf.wifi["ssid"] = "home"
     del _NtpMod.asked[:]
     _dc = [_nask(_nreply(_DAY))]                    # resolved on home: kept
     _dc.append(_nask(_nreply(_DAY), OSError(-202)))  # fast failure: only that
@@ -1445,7 +1445,7 @@ try:
     _dc_slow[0] = 0
     _dc.append(_nask(_nreply(_DAY), OSError(-202)))  # not asked again
     _dc_asked = len(_NtpMod.asked)
-    hl.wifi["ssid"] = "phone"
+    hl._wf.wifi["ssid"] = "phone"
     _dc_slow[0] = 7000
     _dc.append(_nask(_nreply(_DAY), OSError(-202)))  # another net: never home's
     _dc_slow[0] = 0
@@ -1454,11 +1454,11 @@ try:
     hl._dns_bad.clear()                             # (a new IP: _wifi_got_ip)
     _dc.append(_nask(_nreply(_DAY)))                # asked again
     _dc_asked3 = len(_NtpMod.asked)
-    _dc_src = inspect.getsource(hl._wifi_got_ip)
+    _dc_src = inspect.getsource(hl._wf._wifi_got_ip)
 finally:
     _NtpMod.getaddrinfo = staticmethod(_dc_ga)
-    hl.wifi["ssid"] = _dc_ssid
-    hl.wifi["wlan"] = _dc_wl
+    hl._wf.wifi["ssid"] = _dc_ssid
+    hl._wf.wifi["wlan"] = _dc_wl
     hl._dns.clear()
     hl._dns_bad.clear()
 check("DNS-CACHE: a fast failure is only that; a slow one uses that network's address and "
@@ -1477,19 +1477,19 @@ for home_, ct_ in ((False, "text/html"), (True, "text/html"),
     online(_ah_dir)
     _ah_p = os.path.join(_ah_dir, "20261005_160000.trk")
     make_trk(_ah_p, 10)
-    gl.wifi["home"] = home_
+    gl._wf.wifi["home"] = home_
     _post_code[0] = 400
     _post_headers[0] = {"Content-Type": ct_}
     pump()
     _ah.append(os.path.exists(_ah_p + ".bad"))
 _ah_state = gl.up["state"]
 online(_ah_dir)
-gl.wifi["home"] = False
+gl._wf.wifi["home"] = False
 shutil.rmtree(_ah_dir, ignore_errors=True)
 # a bad CA file: the radio waits out the backoff (it stayed on, 30 s retries)
 gl.up["state"] = "ca err"
 gl.up["next_at"] = _clock[0] + gl.BACKOFF_START
-_ah_wait = gl._upload_wait(_clock[0])
+_ah_wait = gl._wf._upload_wait(_clock[0])
 gl.up["state"] = "idle"
 check("UPL-AWAY-HTML: a payload error quarantines its batch away and at home, JSON or not "
       "(away a non-JSON one taken as no answer held a poison batch for the whole trip); "
@@ -1516,13 +1516,13 @@ class _PbW(object):
         return [(b"ap", b"\x00" * 6, 1, -60, 3, 0)]
 
 
-_pb_saved = (gl._stay_scan, gl._home_seen, gl._scan_empty)
+_pb_saved = (gl._stay_scan, gl._wf._home_seen, gl._wf._scan_empty)
 _pb = []
 try:
-    gl._scan_empty = lambda aps, k: False
-    gl._home_seen = lambda aps: None
+    gl._wf._scan_empty = lambda aps, k: False
+    gl._wf._home_seen = lambda aps: None
     w_ = _PbW(OSError(5))                # the scan fails: no error out
-    gl._pb_pulse_radio(w_)
+    gl._wf._pb_pulse_radio(w_)
     _pb.append(w_.on)
 
     def _pb_boom(aps):
@@ -1531,12 +1531,12 @@ try:
     w_ = _PbW()
     diag_clear()
     try:
-        gl._pb_pulse_radio(w_)
+        gl._wf._pb_pulse_radio(w_)
         _pb.append(("said", w_.on, [ln for ln in diag_lines() if ln.startswith("bug keepalive")]))
     except OSError as e_:
         _pb.append(("raised", e_.args[0], w_.on))
 finally:
-    gl._stay_scan, gl._home_seen, gl._scan_empty = _pb_saved
+    gl._stay_scan, gl._wf._home_seen, gl._wf._scan_empty = _pb_saved
 import ast as _pb_ast
 import textwrap as _pb_tw
 _pb_src = "".join(
@@ -1614,10 +1614,10 @@ hl._ntp[:] = [None, None, hl.NTP_RETRY // 2]     # (as at boot)
 hl.log["clock"] = None
 _NtpMod.asked[:] = []
 _NtpMod.reply, _NtpMod.addr = OSError(110), [(2, 2, 17, "", ("192.0.2.1", 123))]
-hl.wifi["state"] = "sleep"
+hl._wf.wifi["state"] = "sleep"
 hl.ntp_tick(_clock[0])
 _n_offline = len(_NtpMod.asked)
-hl.wifi["state"] = "connected"
+hl._wf.wifi["state"] = "connected"
 hl.NTP_SERVER = None
 hl.ntp_tick(_clock[0])
 _n_off = len(_NtpMod.asked)
@@ -1730,7 +1730,7 @@ for _e in ({"NTP_SERVER": "ntp.lan # the router"}, {"NTP_SERVER": ""}, {}):
     _e_srv.append(hl.NTP_SERVER)
 check("NTP-ENV: NTP_SERVER names the server, empty turns it off, absent keeps the default",
       _e_srv == ["ntp.lan", None, "kept"], repr(_e_srv))
-hl.socket, hl.FW_BUILD, hl.NTP_SERVER, hl.wifi["state"] = _n_sock, _n_build, _n_srv, _n_wifi
+hl.socket, hl.FW_BUILD, hl.NTP_SERVER, hl._wf.wifi["state"] = _n_sock, _n_build, _n_srv, _n_wifi
 _rboot(None)
 _flip = bytearray(_good)
 _flip[40] ^= 1
@@ -2337,9 +2337,9 @@ _rg_k = [0]
 def _rg_reset():
     hl._rcv.reset()
     hl.log_reset()
-    hl.wifi_reset()
+    hl._wf.wifi_reset()
     hl.up_reset()
-    hl.wifi.update(state="offline", home=False)
+    hl._wf.wifi.update(state="offline", home=False)
     hl._rcv.uart = _UcUart()
     _uart_rx[:] = b""
     hl.st["settled"] = True

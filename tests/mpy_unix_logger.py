@@ -92,7 +92,7 @@ if 1.0 + 1e-12 != 1.0:                  # a double build: the board's single
     gl._RF = gl.array("d", bytes(8 * 3 * gl.STILL_DEP_MAX))  # keeps its digits
 gl._rcv.reset()
 gl.log_reset()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.up_reset()
 fails = []
 
@@ -252,7 +252,7 @@ check("GSV list parsed", len(svs) == 2 and svs[7][:5] == (7, 41, 60, 10, True)
 
 gl.log["still"] = sl = gl._still_state()
 sl.update(active=True, anchor=(47.5, 19.0), aref=(47.5, 19.0), n=10)
-gl.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
+gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
                     "hidden": False, "bssid": None, "ip": None}]
 crash = None
 try:
@@ -383,7 +383,7 @@ check("status JSON parts are valid JSON", jd is not None
 check("JSON parts stream", not isinstance(gl._web_json_parts(gl._web_rows(), gl._sv_list()), list))
 check("UTC stamp", gl._stamp_s(1793256075 - gl.EPOCH_DAYS * 86400)[0] == "2026-10-29T06:41:15Z")
 check("uptime counter", gl.uptime_s() >= 0)
-check("upload wait without holds", gl._upload_wait(time.ticks_ms()) == 0)
+check("upload wait without holds", gl._wf._upload_wait(time.ticks_ms()) == 0)
 
 # read_batch parses a .trk in place (bytearray.find/count, float() of a
 # memoryview, bytes %): the MicroPython side of the CPython suite
@@ -588,12 +588,12 @@ gl.HOME_APS_FILE = "/tmp/gps-logger-smoke-aps-%d" % time.ticks_ms()
 free0 = gl.free
 gl.free = lambda: None
 try:
-    gl.wifi["home_aps"] = [b"\x01\x02\x03\xaa\xbb\xcc", b"\xff" * 6]
-    gl._home_aps_save()
+    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\xaa\xbb\xcc", b"\xff" * 6]
+    gl._wf._home_aps_save()
     with open(gl.HOME_APS_FILE, "ab") as f:
         f.write(b"zz\n\xff\xfe\nABCDEF012345\n")
-    gl._home_aps_load()
-    aps = gl.wifi["home_aps"]
+    gl._wf._home_aps_load()
+    aps = gl._wf.wifi["home_aps"]
 finally:
     gl.free = free0
     try:
@@ -611,13 +611,13 @@ check("home_aps file round trip", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
 gl.HOME_POS_FILE = "/tmp/gps-logger-smoke-pos-%d" % time.ticks_ms()
 gl.free = lambda: None
 try:
-    gl.wifi["home_pos"] = [(47.123456, 19.654321, "home net"), (-33.5, -70.25, "")]
-    gl._home_pos_save()
+    gl._wf.wifi["home_pos"] = [(47.123456, 19.654321, "home net"), (-33.5, -70.25, "")]
+    gl._wf._home_pos_save()
     with open(gl.HOME_POS_FILE, "ab") as f:
         f.write(b"zz\n1 2 68 4\n1 2 3\n\xff\xfe 1 68\nnan 19 68\n"
                 b"10.5 -20.25 c3a9\n11 12 68\n13 14 68\n")
-    gl._home_pos_load()
-    hp = gl.wifi["home_pos"]
+    gl._wf._home_pos_load()
+    hp = gl._wf.wifi["home_pos"]
 finally:
     gl.free = free0
     try:
@@ -666,6 +666,14 @@ check("gps_battery bound to the logger; per cent and text through it",
       and gps_battery._vbat_pct(gl.VBAT_OCV[0]) == gl.VBAT_PCT[0]
       and gps_battery._battery(3.95, 0.01) == "92 % (3.95 V)")
 
+# gps_wifi (the WiFi, split out of the logger): bound to this logger at its
+# import; its state (wifi) and the logger's settings read through L
+import gps_wifi
+gps_wifi.wifi_reset()
+check("gps_wifi bound to the logger; its state reset through it",
+      gps_wifi.L is gl and gl._wf is gps_wifi and gps_wifi.wifi["state"] == "off"
+      and gps_wifi.at_home() in (True, False))
+
 # 2026-11 review: the real things only this port has. The real gc, the real
 # poll on a real socket, what the passes without a client allocate
 if sys.implementation.name == "micropython":
@@ -684,9 +692,9 @@ if sys.implementation.name == "micropython":
 
 
     import socket as _socket
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
-    gl.wifi.update(state="connected", home=True)
+    gl._wf.wifi.update(state="connected", home=True)
     gl.WEB = True
     for k in range(8):                  # a free port
         gl.WEB_PORT = 20000 + (time.ticks_ms() * 7 + k * 1013) % 20000
@@ -715,7 +723,7 @@ if sys.implementation.name == "micropython":
     up_alloc = _alloc(gl.upload_tick)
     print("upload_tick alloc", up_alloc)
     check("upload_tick that waits allocates nothing (no cell)", up_alloc == 0)
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
 
     # the display on the real framebuf: glyphs outside the band skipped, each
     # byte to the panel as when every glyph went into every band

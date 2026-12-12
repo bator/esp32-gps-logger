@@ -54,22 +54,22 @@ for where_ in ("diag", "up", "diag always"):
     reset_wlan()
     gl.LOG_DIR = _gi_dir
     gl.log_reset()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     gl.up_reset()
     write_env(_gi_dir, "SSID=home\nWPA2=pw\nSSID2=hot\nWPA2_2=p\n"
               "GEO_URL=https://x.example\nAPI_KEY=k\n")
     WLAN.scan_aps = [("home", -60, b"\x01" * 6, 1)]
     WLAN.ok = {"home"}
-    gl.wifi_start(gl.load_env(gl.ENV_FILE))
+    gl._wf.wifi_start(gl.load_env(gl.ENV_FILE))
     gl.up.update(err_ssid="hot", backoff=gl.BACKOFF_MAX,
                  next_at=_clock[0] + 1500000)
     for w_ in WLAN.instances:
         w_._status = 5
         w_._requested = True
     _clock[0] += 100
-    gl.wifi_tick()
-    gl.wifi["failed"]["home"] = gl._stamp()
-    _gi_diag, _gi_up = gl._wifi_diag, gl._up_net_new
+    gl._wf.wifi_tick()
+    gl._wf.wifi["failed"]["home"] = gl._stamp()
+    _gi_diag, _gi_up = gl._wf._wifi_diag, gl._up_net_new
     _gi_n = [0]
 
     def _gi_boom(*a_):
@@ -79,7 +79,7 @@ for where_ in ("diag", "up", "diag always"):
         return (_gi_up if where_ == "up" else _gi_diag)(*a_)
 
     if where_ != "up":
-        gl._wifi_diag = _gi_boom
+        gl._wf._wifi_diag = _gi_boom
     else:
         gl._up_net_new = _gi_boom
     try:
@@ -88,14 +88,14 @@ for where_ in ("diag", "up", "diag always"):
             w_._recover = 0
         for i_ in range(4):
             _clock[0] += 6000
-            gl._guarded("wifi", gl.wifi_tick)
+            gl._guarded("wifi", gl._wf.wifi_tick)
     finally:
-        gl._wifi_diag, gl._up_net_new = _gi_diag, _gi_up
-    _gi.append((where_, gl.wifi["state"], gl.up["err_ssid"], gl.up["backoff"]
-                == gl.BACKOFF_START, "home" in gl.wifi["failed"]))
+        gl._wf._wifi_diag, gl._up_net_new = _gi_diag, _gi_up
+    _gi.append((where_, gl._wf.wifi["state"], gl.up["err_ssid"], gl.up["backoff"]
+                == gl.BACKOFF_START, "home" in gl._wf.wifi["failed"]))
     shutil.rmtree(_gi_dir, ignore_errors=True)
 reset_wlan()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.up_reset()
 check("WIFI-GOTIP-MEM: a MemoryError getting the IP leaves nothing undone",
       [g_[2:] for g_ in _gi] == [(None, True, False)] * 3
@@ -333,17 +333,17 @@ reset_wlan()
 WLAN.scan_aps = [("other", -60)]
 gl.LOG_DIR = _er_dir
 gl.log_reset()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.up_reset()
 gl.log["batch"] = ["x"]
 _er_net = sys.modules["network"]
 _er_W = _er_net.WLAN
 _er_net.WLAN = lambda *a_: (_ for _ in ()).throw(OSError(-1))
 try:
-    gl.wifi_start()
+    gl._wf.wifi_start()
 finally:
     _er_net.WLAN = _er_W
-_er_co = gl._candidate_order
+_er_co = gl._wf._candidate_order
 _er_n = [0]
 
 
@@ -355,18 +355,18 @@ def _er_boom(w_):
     return _er_co(w_)
 
 
-gl._candidate_order = _er_boom
+gl._wf._candidate_order = _er_boom
 try:
-    _clock[0] += gl.wifi["backoff"] + 2000
-    gl._guarded("wifi", gl.wifi_tick)
-    _er_w = gl.wifi["wlan"]
-    _er = (gl.wifi["state"], bool(_er_w and _er_w._active))
+    _clock[0] += gl._wf.wifi["backoff"] + 2000
+    gl._guarded("wifi", gl._wf.wifi_tick)
+    _er_w = gl._wf.wifi["wlan"]
+    _er = (gl._wf.wifi["state"], bool(_er_w and _er_w._active))
 finally:
-    gl._candidate_order = _er_co
+    gl._wf._candidate_order = _er_co
     gl._tick_bug.pop("wifi", None)
     gl.log["batch"] = []
     reset_wlan()
-    gl.wifi_reset()
+    gl._wf.wifi_reset()
     shutil.rmtree(_er_dir, ignore_errors=True)
 check("WIFI-ERR-ROUND: the interface back after an error: a round that raises turns the "
       "radio off, the state no longer 'error'", _er == ("offline", False), repr(_er))
@@ -379,21 +379,21 @@ reset_wlan()
 WLAN.scan_aps = [("neigh", -60)]
 gl.LOG_DIR = _hr_dir
 gl.log_reset()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 gl.up_reset()
-gl.wifi_start()
-gl.wifi.update(state="not found", empty=0)
+gl._wf.wifi_start()
+gl._wf.wifi.update(state="not found", empty=0)
 WLAN.scan_aps = []
-gl.home_in_range()
-_hr = gl.wifi["empty"]
+gl._wf.home_in_range()
+_hr = gl._wf.wifi["empty"]
 reset_wlan()
-gl.wifi_reset()
+gl._wf.wifi_reset()
 shutil.rmtree(_hr_dir, ignore_errors=True)
 check("HR-EMPTY: home_in_range's empty scan is not the rounds' (their count stays 0)",
       _hr == 0, repr(_hr))
 # DNS-KEEP: 3 networks x GEO_URL, NTP and OTA are 9 addresses: the 9th
 # cleared every network's fallback (DNS_KEEP 8)
-_dk_ssid = hl.wifi["ssid"]
+_dk_ssid = hl._wf.wifi["ssid"]
 _dk_sock = hl.socket
 _dk_had = "getaddrinfo" in vars(_dk_sock)
 _dk_ga = getattr(_dk_sock, "getaddrinfo", None)
@@ -402,7 +402,7 @@ _dk_sock.getaddrinfo = staticmethod(_dk_fn) if isinstance(_dk_sock, type) else _
 try:
     hl._dns.clear()
     for net_ in ("home", "phone", "cabin"):
-        hl.wifi["ssid"] = net_
+        hl._wf.wifi["ssid"] = net_
         for h_ in ("geo.example", "pool.ntp.org", "ota.example"):
             hl._resolve(h_, 443, 1)
     _dk = len(hl._dns)
@@ -411,7 +411,7 @@ finally:
         _dk_sock.getaddrinfo = staticmethod(_dk_ga) if isinstance(_dk_sock, type) else _dk_ga
     else:
         del _dk_sock.getaddrinfo
-    hl.wifi["ssid"] = _dk_ssid
+    hl._wf.wifi["ssid"] = _dk_ssid
     hl._dns.clear()
 check("DNS-KEEP: 3 networks' 3 hosts all kept", _dk == 9, repr(_dk))
 
@@ -452,13 +452,13 @@ class _GsW(object):
 
 
 _gs_w = _GsW()
-_gs_saved = gl.wifi["wlan"]
-gl.wifi["wlan"] = _gs_w
+_gs_saved = gl._wf.wifi["wlan"]
+gl._wf.wifi["wlan"] = _gs_w
 try:
-    gl.wifi_stop()
+    gl._wf.wifi_stop()
 finally:
-    gl.wifi["wlan"] = _gs_saved
-    gl.wifi_reset()
+    gl._wf.wifi["wlan"] = _gs_saved
+    gl._wf.wifi_reset()
 check("GAP-STOP: wifi_stop turns the radio off when the disconnect fails", _gs_w.act is False,
       repr(_gs_w.act))
 # GAP-CLOSE-RM: a create that failed and could not be removed was left for
@@ -574,12 +574,12 @@ class _DlDown(object):
 
 
 _dl_sock.getaddrinfo = staticmethod(_dl_slow) if isinstance(_dl_sock, type) else _dl_slow
-_dl_saved = (hl.wifi["ssid"], hl.wifi["wlan"])
+_dl_saved = (hl._wf.wifi["ssid"], hl._wf.wifi["wlan"])
 _dl = []
 try:
     for w_ in (_DlDown(), _DnsUp()):
         hl._dns_bad.clear()
-        hl.wifi.update(ssid="hot", wlan=w_)
+        hl._wf.wifi.update(ssid="hot", wlan=w_)
         try:
             hl._resolve("geo.example", 443, 1)
         except OSError:
@@ -590,7 +590,7 @@ finally:
         _dl_sock.getaddrinfo = staticmethod(_dl_ga) if isinstance(_dl_sock, type) else _dl_ga
     else:
         del _dl_sock.getaddrinfo
-    hl.wifi["ssid"], hl.wifi["wlan"] = _dl_saved
+    hl._wf.wifi["ssid"], hl._wf.wifi["wlan"] = _dl_saved
     hl._dns_bad.clear()
 check("DNS-LINK: a slow failure marks the network only while the station has its IP",
       _dl == [False, True], repr(_dl))
@@ -928,7 +928,7 @@ try:
     gl.UPLOAD_UNVERIFIED = "0"
     th_p = os.path.join(th_dir, "20261116_100000.trk")
     make_trk(th_p, 3)
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     _posts[:] = []
     pump()
     th.append((len(_posts), gl.up["state"], os.path.exists(th_p)))
@@ -938,7 +938,7 @@ try:
 finally:
     gl.UPLOAD_UNVERIFIED = "1"
     gl.CA_FILE = "/ca.der"
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     if th_tls is None:
         sys.modules.pop("tls", None)
     else:
@@ -1135,7 +1135,7 @@ check("OTA-GET-DEADLINE: the manifest's limit gets the short deadline, the "
 # WEB-LISTEN-BACKOFF: a listen socket that keeps failing was tried each
 # loop pass (a socket every ~20 ms); now once a WEB_RETRY, with a diag line
 wl = []
-wl_saved = (gl.socket, gl.WEB, dict(gl.wifi), gl._web_sock)
+wl_saved = (gl.socket, gl.WEB, dict(gl._wf.wifi), gl._web_sock)
 try:
     wl_n = [0]
 
@@ -1148,7 +1148,7 @@ try:
     gl.WEB = True
     gl._web_sock = None
     gl._web_fail_at[0] = None
-    gl.wifi.update(state="connected", home=True)
+    gl._wf.wifi.update(state="connected", home=True)
     diag_clear()
     gl._bugs.clear()
     gl.web_tick()
@@ -1160,8 +1160,8 @@ try:
     wl.append(len([l for l in _rv_diag() if l.startswith("web error listen")]))
 finally:
     gl.socket, gl.WEB = wl_saved[0], wl_saved[1]
-    gl.wifi.clear()
-    gl.wifi.update(wl_saved[2])
+    gl._wf.wifi.clear()
+    gl._wf.wifi.update(wl_saved[2])
     gl._web_sock = wl_saved[3]
     gl._web_fail_at[0] = None
 check("WEB-LISTEN-BACKOFF: a failing listen is tried again after WEB_RETRY, "
@@ -1170,12 +1170,12 @@ check("WEB-LISTEN-BACKOFF: a failing listen is tried again after WEB_RETRY, "
 # HOME-APS-ATOMIC: a write error saving the BSSIDs keeps the old file (the
 # "wb" over it left it empty: the hidden home gone after the next boot)
 ha = []
-ha_saved = (gl.HOME_APS_FILE, list(gl.wifi.get("home_aps") or []))
+ha_saved = (gl.HOME_APS_FILE, list(gl._wf.wifi.get("home_aps") or []))
 try:
     gl.HOME_APS_FILE = os.path.join(_rv_td, "home_aps")
     with open(gl.HOME_APS_FILE, "w") as f:
         f.write("aabbccddeeff\n")
-    gl.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
+    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
     ha_open = builtins.open
 
     class _HaF:
@@ -1193,20 +1193,20 @@ try:
     gl.open = _ha_o
     diag_clear()
     gl._bugs.clear()
-    gl._home_aps_save()
+    gl._wf._home_aps_save()
     del gl.open
     with open(gl.HOME_APS_FILE) as f:
         ha.append(f.read())
     ha.append(os.path.exists(gl.HOME_APS_FILE + ".tmp"))
     ha.append(len([l for l in _rv_diag() if "home aps not saved" in l]))
-    gl._home_aps_save()
+    gl._wf._home_aps_save()
     with open(gl.HOME_APS_FILE) as f:
         ha.append(f.read())
 finally:
     if "open" in vars(gl):
         del gl.open
     gl.HOME_APS_FILE = ha_saved[0]
-    gl.wifi["home_aps"] = ha_saved[1]
+    gl._wf.wifi["home_aps"] = ha_saved[1]
 check("HOME-APS-ATOMIC: a failed save keeps the old file (no .tmp left, a "
       "diag line); a good one replaces it",
       ha == ["aabbccddeeff\n", False, 1, "010203040506\n"], repr(ha))
@@ -1433,7 +1433,7 @@ try:
     wk.append(_wk(b"GET /diag?f=0&o=0 HTTP/1.1\r\n\r\n"))
     wk.append(gl._web_key_ok(b"GET /status.json HTTP/1.1\r\n\r\n", False))
     wk.append(gl._web_key_ok(b"GET /hist?d=1 HTTP/1.1\r\nx-gps: 1\r\n\r\n", True))
-    gl.wifi["ip"] = "192.168.1.60"
+    gl._wf.wifi["ip"] = "192.168.1.60"
     wk.append(gl._web_key_ok(b"GET /hist?d=1 HTTP/1.1\r\nReferer: http://192.168.1.60/\r\n\r\n", True))
     wk.append(gl._web_key_ok(b"GET /hist?d=1 HTTP/1.1\r\nReferer: http://evil.example/x\r\n\r\n", True))
     gl._web_env({"WEB_TOKEN": "s3cret-token"})
@@ -1568,7 +1568,7 @@ try:
     gl._unv_said[0] = False
     diag_clear()
     make_trk(os.path.join(hd_dir, "20261116_130000.trk"), 3)
-    gl.wifi["home"] = True
+    gl._wf.wifi["home"] = True
     pump()
     pump()
     hd.append(len([l for l in _rv_diag() if l.startswith("upload err unverified")]))
@@ -1580,7 +1580,7 @@ finally:
     gl.UPLOAD_UNVERIFIED = "1"
     gl._unv_said[0] = False
     gl.CA_FILE = "/ca.der"
-    gl.wifi["home"] = False
+    gl._wf.wifi["home"] = False
     if hd_tls is None:
         sys.modules.pop("tls", None)
     else:
@@ -1797,7 +1797,7 @@ check("WEB-AWAY-TOKEN: WEB_AWAY=1 without WEB_TOKEN is refused (said), with "
 # HOME-APS-EIO: a BSSID file that cannot be read (EIO) is not saved over
 # that boot: the next learnt BSSID wrote the part read as the whole list
 ha = []
-ha_saved = (gl.HOME_APS_FILE, list(gl.wifi.get("home_aps") or []))
+ha_saved = (gl.HOME_APS_FILE, list(gl._wf.wifi.get("home_aps") or []))
 try:
     gl.HOME_APS_FILE = os.path.join(_rv_td, "home_aps")
     with open(gl.HOME_APS_FILE, "wb") as f:
@@ -1811,21 +1811,21 @@ try:
     diag_clear()
     gl._bugs.clear()
     gl.open = _ha_open
-    gl._home_aps_load()
+    gl._wf._home_aps_load()
     del gl.open
-    gl.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
-    gl._home_aps_save()
+    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
+    gl._wf._home_aps_save()
     with open(gl.HOME_APS_FILE, "rb") as f:
         ha.append(f.read())
-    ha.append((gl._home_aps_ro[0], len([l for l in _rv_diag() if "home aps not read" in l])))
-    gl._home_aps_load()                  # read whole: saved again
-    ha.append((gl._home_aps_ro[0], len(gl.wifi["home_aps"])))
+    ha.append((gl._wf._home_aps_ro[0], len([l for l in _rv_diag() if "home aps not read" in l])))
+    gl._wf._home_aps_load()                  # read whole: saved again
+    ha.append((gl._wf._home_aps_ro[0], len(gl._wf.wifi["home_aps"])))
 finally:
     if "open" in vars(gl):
         del gl.open
     gl.HOME_APS_FILE = ha_saved[0]
-    gl.wifi["home_aps"] = ha_saved[1]
-    gl._home_aps_ro[0] = False
+    gl._wf.wifi["home_aps"] = ha_saved[1]
+    gl._wf._home_aps_ro[0] = False
 check("HOME-APS-EIO: an unreadable BSSID file is kept as it is that boot "
       "(said once); one read whole is saved again",
       ha == [b"aabbccddeeff\n112233445566\n", (True, 1), (False, 2)], repr(ha))
@@ -1857,7 +1857,7 @@ check("DIAG-STAT-EIO: a diag file whose stat fails takes no line, counted",
 # the listen socket) closes it and opens it again after WEB_RETRY; each
 # pass returned on it, the page dead for good. EAGAIN keeps it
 wb = []
-wb_saved = (gl.WEB, dict(gl.wifi), gl._web_sock, gl._web_poll)
+wb_saved = (gl.WEB, dict(gl._wf.wifi), gl._web_sock, gl._web_poll)
 
 
 class _WbSock:
@@ -1874,7 +1874,7 @@ class _WbSock:
 import errno as _errno
 try:
     gl.WEB = True
-    gl.wifi.update(state="connected", home=True)
+    gl._wf.wifi.update(state="connected", home=True)
     for err_ in (_errno.EAGAIN, _errno.ECONNABORTED, _errno.ENOTCONN, _errno.EBADF):
         diag_clear()
         gl._bugs.clear()
@@ -1889,8 +1889,8 @@ try:
                    len([l for l in _rv_diag() if l.startswith("web error listen socket")])))
 finally:
     gl.WEB = wb_saved[0]
-    gl.wifi.clear()
-    gl.wifi.update(wb_saved[1])
+    gl._wf.wifi.clear()
+    gl._wf.wifi.update(wb_saved[1])
     gl._web_sock, gl._web_poll = wb_saved[2], wb_saved[3]
     gl._web_fail_at[0] = None
 check("WEB-ACCEPT-BROKEN: EAGAIN, a client gone (ECONNABORTED, ENOTCONN: the "
@@ -2019,7 +2019,7 @@ try:
     gl.write_offset = hd_saved[0]
     gl.up_reset()                        # (the reboot: up anew, the dir read)
     gl.up.update(url="https://dawarich.example.com", key="secret-key")
-    gl.wifi.update(state="connected", ssid="home")
+    gl._wf.wifi.update(state="connected", ssid="home")
     pump()
     hd.append((len(hd_hist), os.path.exists(hd_p + gl.HIST_DONE), gl.up["hd"]))
 finally:
@@ -2345,7 +2345,8 @@ check("NTP-FLOOR: an NTP answer before the newest signed build seen is None; "
       "asks again",
       nf == [None, True, None, True]
       and 'if _post_phase[0] == "tls":\n            _ntp_doubt()' in _nf_src
-      and 'elif _ntp_net[0] != wifi["ssid"]:' in _nf_src, repr(nf))
+      and 'elif L._ntp_net[0] != wifi["ssid"]:'
+      in _slurp(os.path.join(ROOT, "gps_wifi.py")), repr(nf))
 
 # HIST-DONE-MEM: a MemoryError at the commit, then an OSError: the batch's
 # note is on the flash (a reboot drew it again)
