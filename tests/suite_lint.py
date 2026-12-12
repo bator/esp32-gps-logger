@@ -1,11 +1,13 @@
-"""pyflakes on the suite as it runs: tests/test_gps_logger.py's harness and
-tests/suite/NN_*.py after it, as one source (a part alone uses what the
-harness and the parts before it define: on its own every such name is
-undefined). The messages name each part and its own line.
+"""pyflakes on the suite as it runs: tests/test_gps_logger.py's harness,
+tests/suite/NN_*.py after it and the runner's own code after them, as one
+source (a part alone uses what the harness and the parts before it
+define: on its own every such name is undefined; the runner alone imports
+what only the parts use). The messages name each file and its own line.
 
     python3 tests/suite_lint.py        -> exit 1 on any message
 
-CI runs it next to pyflakes on the other files (tests/suite/ left out)."""
+CI runs it next to pyflakes on the other files (test_gps_logger.py and
+tests/suite/ left out there: this lints every line of them)."""
 import os
 import sys
 
@@ -17,16 +19,20 @@ MARK = "\n# The checks themselves"
 
 
 def sources():
-    """[(path, first line in the joined source, its text)]: the harness,
-    then the parts in the order the runner runs them."""
+    """[(path, its first line in that file, its text)]: the harness, the
+    parts in the order the runner runs them, then the rest of the runner
+    (the loop that runs them, the summary, the exit): every line of it is
+    linted, none twice."""
     with open(RUNNER, encoding="utf-8") as f:
         src = f.read()
-    out = [(RUNNER, src[:src.index(MARK) + 1])]
+    cut = src.index(MARK) + 1
+    out = [(RUNNER, 1, src[:cut])]
     sd = os.path.join(HERE, "suite")
     for n in sorted(os.listdir(sd)):
         if n[:2].isdigit() and n.endswith(".py"):
             with open(os.path.join(sd, n), encoding="utf-8") as f:
-                out.append((os.path.join(sd, n), f.read()))
+                out.append((os.path.join(sd, n), 1, f.read()))
+    out.append((RUNNER, src[:cut].count("\n") + 1, src[cut:]))
     return out
 
 
@@ -38,9 +44,9 @@ class _Back(reporter.Reporter):
         self.spans = spans
 
     def _where(self, line):
-        for path, a, b in self.spans:
+        for path, first, a, b in self.spans:
             if a <= line <= b:
-                return path, line - a + 1
+                return path, line - a + first
         return "?", line
 
     def flake(self, message):
@@ -56,11 +62,11 @@ class _Back(reporter.Reporter):
 
 def main():
     spans, joined, at = [], [], 1
-    for path, text in sources():
+    for path, first, text in sources():
         if not text.endswith("\n"):
             text += "\n"
         n = text.count("\n")
-        spans.append((path, at, at + n - 1))
+        spans.append((path, first, at, at + n - 1))
         joined.append(text)
         at += n
     n = api.check("".join(joined), "suite", _Back(spans))
