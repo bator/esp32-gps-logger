@@ -1301,8 +1301,17 @@ ft.mapHosts = (function () {
     const ask = q.xhrs.slice(n0).map((x) => x.url)[0] || null;
     return [src && src[1].replace(/\d+\/\d+\/\d+\.png$/, ""), ask && ask.split("?")[0], c.TILES, c.ADDR];
   };
+  const bad = (() => {                    // a reply rewritten on the way: no markup of its own
+    const q = page(1600);
+    const d = Object.assign(JSON.parse(text), {position: "47.18000, 18.42000", hdop: 1},
+      {map_tiles: 'https://x/"><b onclick=x>/'});
+    q.xhrs[0].responseText = JSON.stringify(d);
+    q.xhrs[0].onload();
+    const h = (q.els.tiles && q.els.tiles.innerHTML) || "";
+    return [h.indexOf("<b") < 0 && h.indexOf("&quot;&gt;&lt;b") > 0];
+  })();
   return [run({}), run({map_tiles: "https://t.example/osm/", map_geocode: "http://10.0.0.5/reverse"}),
-    run({map_tiles: "", map_geocode: ""})];
+    run({map_tiles: "", map_geocode: ""}), bad];
 })();
 v.feat = ft;
 process.stdout.write(JSON.stringify(v));
