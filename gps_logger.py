@@ -2706,7 +2706,7 @@ def _still_beat(now):
         la = sl["last_at"]
         if not sl["home"] and (la is None
                                or _age_s(la) >= STILL_GAP // 1000):
-            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid"] or "")
+            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid_key"])
             if (la is not None and _age_s(la) < STILL_HOME_FIX // 1000
                     and (m is None or m <= HOME_POS_NEAR)):
                 # the fix lost going in, the home WiFi up a minute later
@@ -4792,7 +4792,7 @@ def _hold_unverified(now):
     network is a new one (err_ssid, _up_net_new): the tracks are due there
     at once."""
     up["state"] = "err unverified"
-    up["err_ssid"] = _wf.wifi["ssid"]
+    up["err_ssid"] = _wf._network_key()
     _schedule(now, BACKOFF_MAX)
     if not _unv_said[0]:                 # (once a boot: the tracks wait for
         _unv_said[0] = True              # good, a board updated over the air
@@ -4944,7 +4944,7 @@ def _resolve(host, port, kind=None):
     the same range) is never used."""
     if kind is None:
         kind = socket.SOCK_STREAM
-    net = _wf.wifi["ssid"]
+    net = _wf._network_key()
     key = (host, port, kind, net)
     bad = _dns_bad.get(net)
     if bad is not None and _recent_s(bad[0], DNS_RETRY):
@@ -5590,7 +5590,7 @@ def upload_tick():
         _schedule(now, retry if retry else AUTH_BACKOFF)
     else:
         _up_err("err " + ("net" if code is None else str(code)))
-        up["err_ssid"] = _wf.wifi["ssid"]        # (_up_net_new: a new network)
+        up["err_ssid"] = _wf._network_key()      # (_up_net_new: a new network)
         _schedule(now, retry)
         if code is not None and len(files) > 1:
             # the same batch answered so SRV_ERR_MAX times in a row (a 5xx
@@ -8284,7 +8284,7 @@ def ntp_tick(now):
                                                           NTP_RETRY_MAX)
         return
     n[0], n[2] = (t, _stamp()), NTP_AGAIN
-    _ntp_net[0] = _wf.wifi["ssid"]
+    _ntp_net[0] = _wf._network_key()
     _tft_t[0] = None                     # the clock and the route's day now,
     _Rt.drawn = None                     # not on the next TFT_STATE / ROUTE_DRAW
     _diag_write("clock ntp %s" % _stamp_s(t)[0])

@@ -68,7 +68,7 @@ for where_ in ("diag", "up", "diag always"):
         w_._requested = True
     _clock[0] += 100
     gl._wf.wifi_tick()
-    gl._wf.wifi["failed"]["home"] = gl._stamp()
+    gl._wf.wifi["failed"][b"home"] = gl._stamp()
     _gi_diag, _gi_up = gl._wf._wifi_diag, gl._up_net_new
     _gi_n = [0]
 
@@ -92,7 +92,7 @@ for where_ in ("diag", "up", "diag always"):
     finally:
         gl._wf._wifi_diag, gl._up_net_new = _gi_diag, _gi_up
     _gi.append((where_, gl._wf.wifi["state"], gl.up["err_ssid"], gl.up["backoff"]
-                == gl.BACKOFF_START, "home" in gl._wf.wifi["failed"]))
+                == gl.BACKOFF_START, b"home" in gl._wf.wifi["failed"]))
     shutil.rmtree(_gi_dir, ignore_errors=True)
 reset_wlan()
 gl._wf.wifi_reset()
@@ -2345,7 +2345,7 @@ check("NTP-FLOOR: an NTP answer before the newest signed build seen is None; "
       "asks again",
       nf == [None, True, None, True]
       and 'if _post_phase[0] == "tls":\n            _ntp_doubt()' in _nf_src
-      and 'elif L._ntp_net[0] != wifi["ssid"]:'
+      and 'elif L._ntp_net[0] != _network_key():'
       in _slurp(os.path.join(ROOT, "gps_wifi.py")), repr(nf))
 
 # HIST-DONE-MEM: a MemoryError at the commit, then an OSError: the batch's

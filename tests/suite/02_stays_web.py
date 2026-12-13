@@ -82,9 +82,9 @@ try:
         gl._rcv.reset()
         gl.log_reset()
         gl._wf.wifi_reset()
-        gl._wf.wifi["failed"]["home"] = gl._stamp() - 6 * 86400  # (a Stamp)
+        gl._wf.wifi["failed"][b"home"] = gl._stamp() - 6 * 86400  # (a Stamp)
         check("REVIEW-3: a failure 6 days ago is not 'recently failed'",
-              gl._recent(now, gl._wf.wifi["failed"].get("home"), gl.FAIL_HOLD)
+              gl._recent(now, gl._wf.wifi["failed"].get(b"home"), gl.FAIL_HOLD)
               is False)
         gl.st.update(valid=True, date="2026-10-17", time="12:00:00",
                      lat=47.5, lon=19.0, pos_at=0)
@@ -601,13 +601,13 @@ try:
           "wifi retry home status" in out and "wifi fail home" not in out,
           out)
     check("REVIEW3-2: a successful retry leaves the SSID not failed",
-          "home" not in w["failed"])
+          b"home" not in w["failed"])
 
     w, calls, out = rv_start_wifi(rv_env, [("home", -40), ("phone", -50)],
                                   ["home", "phone"], fail_always=("home",))
     check("REVIEW3-2: a retry that fails too moves on to the next network",
           w["ssid"] == "phone" and w["state"] == "connected"
-          and calls == ["home", "home", "phone"] and "home" in w["failed"],
+          and calls == ["home", "home", "phone"] and b"home" in w["failed"],
           "calls=%s" % calls)
     check("REVIEW3-2: one 'wifi fail' line with the status per demotion",
           out.count("wifi fail home status") == 1, out)
