@@ -5916,16 +5916,14 @@ def _ota_fresh(m):
     stays as it was, so a board of an older build still reads the
     manifest that updates it). Every older signed manifest had no end: one
     left on the server or replayed by the LAN could be served again. ->
-    None, or why not (no expiry, its hmac, expired: only with a clock)."""
+    None, or why not (no expiry, bad hmac2, expired). Without GNSS time
+    only the build floor is checked; _ota_check must wait."""
     e, h = m.get("expires"), m.get("hmac2")
     if type(e) is not int or not _ota_str(h, 64):
         return "no expiry"
     if not _ota_eq(_hmac_hex(OTA_KEY, _ota_signed(m) + (OTA_EXPIRY % e).encode()), h):
         return "bad hmac2"
-    c = log.get("clock") or _ntp[0]
-    # (no clock: indoors, NTP dropped by the LAN; the floor no replay can
-    # turn back, _clock_floor, holds with one too: an NTP answer of the
-    # build's time made every old signed manifest fresh)
+    c = log.get("clock")                # GNSS, never the network clock
     now = max(_utc_s(c) if c is not None else 0, _clock_floor())
     if now > e:
         return "expired"
@@ -6397,6 +6395,12 @@ def _ota_check():
     if build < b0:                       # (a newer one was signed since)
         ota["state"] = "superseded"
         _ota_say("ota build %d: older than build %d seen signed, refused" % (build, b0))
+        return
+    if log.get("clock") is None:
+        # Build times can prove expiry, but cannot prove it has not passed.
+        # Neither NTP nor the RTC it can set authorizes an installation.
+        ota["state"] = "waiting for GNSS time"
+        _ota_say("ota: waiting for GNSS time")
         return
     ota["said"] = None
     if _ota_held(build):                 # (OTA_TRIES_MAX tries: a while)

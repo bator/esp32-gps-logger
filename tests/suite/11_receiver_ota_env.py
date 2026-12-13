@@ -1464,7 +1464,7 @@ check("WEB-KEY-PAGE: the page sends X-GPS on status.json, /hist and /diag",
 
 # OTA-FRESH: a manifest needs its end under hmac2 ("hmac" stays the string
 # older boards check): none, a forged one and an expired one (with a
-# clock) are refused; without a clock it is not judged expired
+# clock) are refused; without GNSS this check can only apply the build floor
 of = []
 of_saved = (gl.OTA_KEY, gl.log["clock"])
 try:
@@ -1512,12 +1512,13 @@ try:
         _of_m = json.load(f)
 except (OSError, ValueError):
     _of_m = {}
-_of_save = gl.OTA_KEY
+_of_save = gl.OTA_KEY, gl.log["clock"]
 try:
     gl.OTA_KEY = b"0123456789abcdef0123456789abcdef"
+    gl.log["clock"] = (int(time.time()) - gl.EPOCH_2020, gl._stamp())
     _of_ok = _of_m and gl._ota_fresh(_of_m)
 finally:
-    gl.OTA_KEY = _of_save
+    gl.OTA_KEY, gl.log["clock"] = _of_save
 check("OTA-FRESH-TOOL: firmware.py's manifest has an end ~90 days on, its "
       "hmac2 the board's",
       _of_r.returncode == 0 and _of_ok is None
@@ -1970,6 +1971,7 @@ try:
         gl.HTTP_GET = lambda url, cb, mx: (cb(body_), 200)[1]
         gl._ota_check()
         return gl.ota["state"]
+    gl.log["clock"] = (1700000000 - gl.EPOCH_2020 + 1000, gl._stamp())
     held_[0] = True
     os_.append((_os_check(1700000500, e_far), os.path.exists(gl.OTA_SEEN)))
     held_[0] = False
@@ -1979,6 +1981,7 @@ try:
     with open(gl.OTA_SEEN) as f:
         os_.append(f.read())
     gl.ota.pop("seen", None)             # (a reboot: read from the file)
+    gl.log["clock"] = None
     # ended before the newest seen was built: expired without a clock, and
     # with an NTP answer of this firmware's build time
     os_.append(_os_check(1700000400, 1700000300 - gl.EPOCH_2020 - 100))

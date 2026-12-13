@@ -1364,6 +1364,7 @@ gl.machine.reset = lambda: _ota_log.append(("reset",))
 gl.DIAG = 60000
 try:
     _ota_reset()
+    gl.log["clock"] = (1000000, gl._stamp())
     gl.ota["failed"] = None
     _serve(_manifest(200), img=_img[:-1] + b"x")
     gl._ota_check()

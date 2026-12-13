@@ -983,6 +983,7 @@ try:
     # loop blocked) every OTA_CHECK, with no "failed" note
     _ota_reset()
     _serve(_manifest(200))
+    gl.log["clock"] = (1000000, gl._stamp())
     _rn_img = "http://ota.lan/gps/micropython.bin"
     _rn_n = [0]
 
@@ -1003,6 +1004,7 @@ try:
     _clock[0] += gl.OTA_RETRY
     gl.ota_tick(_clock[0])
     rn2.append(_rn_n[0])
+    gl.log["clock"] = None
     gl.HTTP_GET = _ota_get
     check("RN-2: an image download that fails notes the build as failed: "
           "the next check reads the manifest only, the download comes again "
@@ -1472,6 +1474,7 @@ try:
     _ota_reset()
     _serve(_manifest(200))
     n2_dl = []
+    gl.log["clock"] = (1000000, gl._stamp())
     for exc in (IndexError("x"), MemoryError("m"), OSError(104)):
         _ota_reset()
         _serve(_manifest(200))

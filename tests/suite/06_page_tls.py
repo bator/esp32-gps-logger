@@ -2054,6 +2054,7 @@ else:
         ("upload low mem 9000 B", "low"),
         ("ota a3f2271 page /web.html.gz not put up: OSError(28)", "otax"),
         ("ota: manifest fields refused", "otax"),
+        ("ota: waiting for GNSS time", "otax"),
         ("ota build 1793548800: manifest hmac does not match", "otax"),
         ("ota a3f2271: download 404, sha256 mismatch", "otax"),
         ("ota a3f2271 installed (was 2e8bc6e), rebooting", "ota"),
