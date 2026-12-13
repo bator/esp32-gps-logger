@@ -2313,12 +2313,11 @@ def _tail_nl(path, size):
                 pass
 
 def _hist_today():
-    """The last UTC day the history takes, YYYYMMDD: the clock's (GPS, else
-    NTP) and one more (a clock a second behind, a flipped date digit, an
-    NTP-only clock), or None. A line's time that leapt further ahead (a
-    digit flipped past the checksum) must not make its day the newest: it
-    would stay while today went under pressure."""
-    c = log["clock"] or _ntp[0]
+    """The last UTC day the history takes, YYYYMMDD: the GPS clock's day
+    plus one, or None without GPS time. A date that leapt ahead must not
+    displace today's history, but unauthenticated NTP cannot tell which
+    days are in the future."""
+    c = log["clock"]
     return None if c is None else _stamp_s(_utc_s(c) + 86400)[1][:8]
 
 def _hist_names():
@@ -2330,7 +2329,8 @@ def _hist_names():
 
 def _hist_trim(want):
     """Older days go, a day at a time (its .trb and .trk both; the newest
-    day, today's, stays) until want bytes are free: the day history yields
+    day within the GPS bound, or the newest on disk if none qualify, stays)
+    until want bytes are free: the day history yields
     to the tracks. -> free bytes, or None."""
     room = free()
     try:
@@ -2338,10 +2338,11 @@ def _hist_trim(want):
     except OSError:
         return room
     t = _hist_today()
-    if t is not None and room is not None and room < want:
-        for n in [n for n in days if n[:8] > t]:   # (after the clock's day
-            _rm(HIST_DIR + "/" + n)                # first: a time that leapt)
-        days = [n for n in days if n[:8] <= t]
+    if (t is not None and room is not None and room < want
+            and days and days[0][:8] <= t < days[-1][:8]):
+        # Only discard future days if at least one day falls within the bound.
+        while days[-1][:8] > t:
+            _rm(HIST_DIR + "/" + days.pop())
         room = free()
     while room is not None and room < want and days and days[0][:8] != days[-1][:8]:
         d = days[0][:8]
