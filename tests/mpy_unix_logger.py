@@ -582,40 +582,31 @@ if hasattr(gc, "mem_alloc"):
           hist4 == "".join(tl4) and abs(web_alloc[1] - web_alloc[2]) <= 128
           and web_alloc[1] <= web_alloc[0] + 1536)
 
-# the hidden home's learned BSSIDs survive a reboot (/home_aps: hex lines,
-# bytes.find and a bytearray parse, no binascii); garbage lines are skipped
+# Legacy AP hints can still be parsed on MicroPython; skip malformed lines.
 gl.HOME_APS_FILE = "/tmp/gps-logger-smoke-aps-%d" % time.ticks_ms()
-free0 = gl.free
-gl.free = lambda: None
 try:
-    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\xaa\xbb\xcc", b"\xff" * 6]
-    gl._wf._home_aps_save()
-    with open(gl.HOME_APS_FILE, "ab") as f:
-        f.write(b"zz\n\xff\xfe\nABCDEF012345\n")
+    with open(gl.HOME_APS_FILE, "wb") as f:
+        f.write(b"010203aabbcc\nzz\n\xff\xfe\nABCDEF012345\n")
     gl._wf._home_aps_load()
     aps = gl._wf.wifi["home_aps"]
 finally:
-    gl.free = free0
-    try:
-        os.remove(gl.HOME_APS_FILE)
-    except OSError:
-        pass
-check("home_aps file round trip", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
-                                          b"\xff" * 6,
-                                          b"\xab\xcd\xef\x01\x23\x45"])
+    os.remove(gl.HOME_APS_FILE)
+check("home_aps legacy hints", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
+                                       b"\xab\xcd\xef\x01\x23\x45"])
 
 # the learned home positions too (/home_pos: "lat lon ssid" lines, the SSID
-# in hex, none for an empty one; float() of the decoded line); garbage, a
-# fourth field, an odd hex SSID, non-UTF-8 and nan are skipped, and no more
-# than HOME_POS_MAX are read
+# bytes in hex); distinct SSID bytes survive a reboot, but a legacy
+# display name that could describe either profile is ignored.
 gl.HOME_POS_FILE = "/tmp/gps-logger-smoke-pos-%d" % time.ticks_ms()
+free0 = gl.free
 gl.free = lambda: None
 try:
-    gl._wf.wifi["home_pos"] = [(47.123456, 19.654321, "home net"), (-33.5, -70.25, "")]
+    gl._wf.wifi["home_pos"] = [(47.123456, 19.654321, b"caf\xe9"),
+                              (-33.5, -70.25, b"caf\xc3\xa9")]
     gl._wf._home_pos_save()
     with open(gl.HOME_POS_FILE, "ab") as f:
         f.write(b"zz\n1 2 68 4\n1 2 3\n\xff\xfe 1 68\nnan 19 68\n"
-                b"10.5 -20.25 c3a9\n11 12 68\n13 14 68\n")
+                b"10.5 -20.25 636166c3a9\n11 12 68\n13 14 68\n")
     gl._wf._home_pos_load()
     hp = gl._wf.wifi["home_pos"]
 finally:
@@ -625,10 +616,12 @@ finally:
     except OSError:
         pass
 check("home_pos file round trip", len(hp) == 4
-      and [a[2] for a in hp] == ["home net", "", "\u00e9", "h"]
+      and [a[2] for a in hp] == [b"caf\xe9", b"caf\xc3\xa9", b"h", b"h"]
+      and gl._wf._home_pos_m((47.123456, 19.654321), b"caf\xe9") < 1
+      and gl._wf._home_pos_m((47.123456, 19.654321), b"caf\xc3\xa9") > 1000
       and all(abs(a[0] - b[0]) < 1e-4 and abs(a[1] - b[1]) < 1e-4
               for a, b in zip(hp, [(47.123456, 19.654321), (-33.5, -70.25),
-                                   (10.5, -20.25), (11, 12)])))
+                                   (11, 12), (13, 14)])))
 
 # gps_route (the display's route, split out of the logger): bound to this
 # logger by sys.modules[__name__] at its import, and its save and load go

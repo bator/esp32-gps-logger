@@ -14,6 +14,10 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 
 **Serial console** (115200 baud) lines worth knowing:
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:36bef81489bf270a66201bea2a4454e62aba922503d3ff3b28ae9660f075d9fc -->
+
 | Line | Meaning |
 |------|---------|
 | `gps setup ok` / `no ack` / `again` | 5 Hz setup answered, not answered, or sent again |
@@ -28,7 +32,7 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `wifi sleep [home]` | Radio off, everything uploaded (`home`: during a home stay) |
 | `upload <file> <n> <ok> <http> <mem>` | One POST; `mem` is the free Python heap in bytes (`gc.mem_free()` without the largest IDF block) |
 | `stay home\|away kept N out M` | A stay began; N points of the way in were kept, M of a way out already begun |
-| `stay moved D m` / `stay kept: home in range` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure refused; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
+| `stay moved D m` / `stay kept: home link up` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure briefly held; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
 | `stay drift dropped N lines at home` | At home (the last fix taken there too), 10 minutes without a fix, or the battery cutoff's sleep: the N lines a stay being proven held within 50 m of where the fix was lost (the last fix) were drift, not written |
 | `stay end: home without a fix[, N m from home]` | An away stay ended at home without a usable fix for 30 s: its last one over 5 minutes old (`STILL_HOME_FIX`: the way home had none), or younger but its anchor more than 300 m (`HOME_POS_NEAR`) from the nearest home position learned on the home network that is up (the stay was not at home). `N m from home`: that distance, whenever a home position is learned on that network. A second home on the same SSID (or the router moved) is told apart by its SSID alone, so its stays end so too until one there is proven with a fix on its link |
 | `stay home: wifi, the fix lost at the door[, unconfirmed]` | An away stay became a home stay: the home WiFi came up without a usable fix for 30 s, its last fix under 5 minutes old (lost going in) and its anchor within 300 m of a home position learned on that network. `unconfirmed`: no home position learned on it yet (a new board, a place never reached with a fix on its network, `/home_pos` lost); until a usable fix within 150 m (`STILL_EXIT`) confirms it, the home WiFi does not veto a departure, which needs what an away stay's does (back after the fix gap: one fix past 1 km, 10 within 50 m of the first out there over a minute, or a run that keeps receding; a single fix past 150 m is none) |
@@ -38,6 +42,8 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `status temp … hz … used … gpsloops … hdop … points … sent … wifi … pulses … mem … idf … heap …` | Every 10 minutes: chip temperature (the ESP die, not the GPS), fixes in the last second, satellites, GPS reset-loop warnings so far, then what the diag line ends with: HDOP, points, uploads, WiFi state, keep-alive pulses so far, free heap, IDF heap free/largest block (KB), Python heap size (KB) |
 | `wifi off until upload retry N s` | Uploads back off for N s (server down, 401): the radio sleeps until then |
 | `cpu freq N …` | The board refused that CPU clock; it runs at the firmware default |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Boot bypass
 
@@ -140,15 +146,15 @@ lights the display.
   mode even when held) or the reset button (a power-on). The logger then
   starts as after any boot: the receiver needs its ~3 minutes to a fix, as
   after a power cycle.
-- **The gap:** once a fix (or NTP on WiFi) tells the time, the time asleep
+- **The gap:** once a fix tells the time, the time asleep
   goes up to Dawarich as an anchor point every 10 minutes at the place it
   slept (a track file of its own, uploaded like any other, the first
   10 minutes after the start, none at the wake; at most 7 days of it). After
-  the USER button's wake without a fix or NTP in 15 minutes the board clock,
-  which ran on through the sleep, gives the time (minutes off after a day,
-  estimated); after the reset button there is none, so it waits for a fix or
-  NTP. A board carried elsewhere while asleep still gets its points at the
-  place it fell asleep: nothing tells when it moved.
+  the USER button's wake without a fix in 15 minutes, the board clock can
+  give the time if GPS set it before sleep (minutes off after a day,
+  estimated). After a reset, or another sleep while the gap is still pending,
+  the gap waits for a fix. A board carried elsewhere while asleep still gets
+  its points at the place it fell asleep: nothing tells when it moved.
 - **Not:** on a computer's USB (`sleep kept: on USB`), in the first minute
   after a boot, or with an update pending its check (the wake would roll it
   back: `sleep button: not now, update pending`). A button held 30 s past the
@@ -269,7 +275,7 @@ want it to be that token (`-H 'X-GPS: <token>'`; the page takes it from
 | `battery empty V, on USB, not sleeping` | Under `VBAT_CUTOFF` a USB host is on the socket: its SOF frame number (the USB Serial/JTAG's, `USB_FRAME_REG`, read through `machine.mem32`, not tried on the board yet) moved, so it is on the computer's power and the cell is being charged (precharged from 2.8 V it reads 2.8-2.95 V, a battery's spread), and the board goes on (once a run of low measurements; it sleeps at the next one once the host is gone). `charging`: after a power-on that started on the cell's rise (`battery empty V -> V V at boot, charging, not sleeping`: the second measurement over 30 mV, `VBAT_BOOT_RISE`, above the first) the cell stays above the first one + 30 mV; back down it sleeps, and once the cell read 30 mV over the cutoff the wait is over: the next fall under the line is the cell's (it kept the board up near the knee before). That first one is kept in RTC memory through a reset while it runs (an OTA install, a memory reboot, a crash, the watchdog; not a power-on): the boot after it starts while the cell is still 30 mV over it (`battery empty V at boot, charging since V V, not sleeping`), where a steady charge's two measurements would not rise. After a wake that started 0.1 V over the wake before (the charger) the same, from that wake's reading. `at boot`: the boot's own line, a wake's too (it then goes on as a boot). A wall charger sends no SOF: there only the rise, or the wakes |
 | `sleep idle after T still, gap S LAT LON CLOCK why` / `sleep button, gap …` | The idle sleep began: after T of a stay, or the USER button held 8 s; the track closed first (`, close failed, N lines lost` and `, hold release failed …` as the battery's line). `gap` is what `/sleep` keeps: UTC seconds since 2020 (-1 unknown), the place (`-` none: no fix this run), the board clock (-1 unset), why; `gap kept`: the gap of a sleep before was not filled yet (no time since its wake) and goes on from its start |
 | `sleep woke: button[, T asleep by the board clock]` / `sleep woke: reset` / `sleep woke: boot N` | The boot after the idle sleep: the USER button's wake (with the board clock's time asleep, when it was set before), a power-on (the reset button, or the cell run down and charged), another reset (its cause) |
-| `sleep gap TIME T: N points (gps\|ntp\|board clock)` | The gap's anchor points written (from TIME, T long), by whose time; `, no place`: none, no fix before the sleep |
+| `sleep gap TIME T: N points (gps\|board clock)` | The gap's anchor points written (from TIME, T long), by whose time; `, no place`: none, no fix before the sleep |
 | `sleep kept: on USB` / `sleep idle\|button: not now, booting\|update pending\|update` / `sleep …: no button wake …, not sleeping` / `sleep button: the button stays down, not sleeping` | No sleep: a USB host (once a stay), the boot's first minute, an update pending its check or being fetched, no ext0 wake to be had, a stuck button. An idle one is tried again an hour on |
 | `battery jump up\|down N mV, V V, samples again[, time left held\|, hold ended]` / `battery rise N mV, V V, time left held` / `battery hold ended: N mV, under N mV where the lift began` / `battery hold ended after 60 min` / `battery off the top V V, samples again[, hold ended]` / `battery none[, read failed], samples again[, hold ended]` / `battery knee V V, a jump down N mV kept: the cell's fall` | Why `vbat_left_s` went or came back (before, only V and its spread were in the log): a jump of the samples (over 45 mV, twice in a row: the charger put on, up, which holds the time left back, or taken off), a rise of 35 mV over 5 samples (`VBAT_RISE_MV`) that set the hold, the hold's end (under where its lift began, or its hour over), the history started again off the top (leaving 99 %) or without a battery (`read failed`: the ADC failed twice in a row, `bug vbat` in the log; one failed read keeps the measurement before), and a jump down under 10 % let go (`VBAT_KNEE`: the cell's own fall, the time left goes on). V is the sample's per cent back on `VBAT_OCV`, not the reading (that is the status line's `vbat`). Only on a change, one line of a kind (its second word) per 10 min (`VBAT_SAY_GAP`), the ones in between counted as `(+N more)` in the next: off the top on USB at rest can flap a sample in two (up to a line per 10 min there, 70-90 a day). One counted with none of its kind after it is written once its 10 min are over, or once another kind's are, or before the next line, a deliberate reset or the cutoff's sleep, so it is not lost. A line that turns the hold from what the last one said (`time left held` / `hold ended`) is always written: the last line is the state (a top-up of 6 min wrote its plug-in only). The measured full discharge writes 3 (off the top, the first knee, its last 10 min later with the ones between counted) |
 | `prev_up` | On the boot line: how long the run before lasted, in seconds, from its last lines (to within a minute; exact before a deliberate reset, which writes a status line first: a memory reboot, an OTA install or rollback, the battery cutoff's sleep; `0` = under a minute, `-` = no log, or more than 40 event lines after its last status line). `/diag.1` only when the whole of `/diag.log` has no status, crash or boot line (just rotated) |
@@ -498,15 +504,25 @@ uploads; points still waiting are not drawn. (A `.trk` written by older firmware
 went there when written, and is not added again.) A track
 uploaded after a newer one (held back, retried) lands later in the day
 file; the page puts the points in time order again. The newest 7 days are
-kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day). The
-history yields to the tracks: under 1 MB
-free (`HIST_RESERVE`) the oldest days go first (today's stays: by the clock's
-UTC day, not the newest name; a day more than one after the clock's, from a
-time that leapt ahead, gets no file and goes first; a day older than the 7
-kept, from a track uploaded days late, gets none either), also before a
-batch would be dropped on a full flash, and nothing is added under
-2 × `MIN_FREE`. A failed write (or a bug in the copy) costs only the
-drawing: it is counted (`hist_errs` in `/status.json`) and in the
+kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day).
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2a9e7a46f9ec2d968e784f22844c0b14291188469aa29f89803b5e2c988c0f35 -->
+
+When free flash falls below `HIST_RESERVE` (1 MB), or before a track
+batch would be dropped on a full flash, the oldest history days go first.
+With a GPS clock, a day more than one UTC day ahead gets no new file, and
+existing files beyond that bound go first if a day within the bound can be
+kept. Without GPS time, or if all files are beyond that bound, cleanup
+keeps the newest day on disk. NTP does not set the history date bound.
+Tracks uploaded days late do not create files older than the retention
+window. Nothing is added under 2 × `MIN_FREE`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+A failed write (or a bug in the copy) costs only the drawing:
+it is counted (`hist_errs` in `/status.json`) and in the
 diagnostic log as `track hist error`, the first and then one per 10
 minutes. An append cut short (the flash full mid-write) leaves no
 footer: the next one starts with 32 `0xC0` bytes and a newline

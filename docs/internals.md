@@ -325,18 +325,13 @@ tell a stay from a drive, so the stay filter works on positions.
   what was held to the old track before it closes.
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:255b90d33dba9be6fddda5416b6d41ddf3986e86c33717bb73b1cf6d22dd561c -->
+<!-- coderabbit-ai-generated-section:v1:2d632d9afa4ab841c9a3620d3934de3d38dea165b9d82f58d6718d2a0630c30b -->
 
-- **Leaving home.** If the home network is in range, the first confirmed
-  departure gets a 60 s grace period (`STILL_HOME_HOLD`) to allow for a GPS
-  jump (measured: a 194 m jump at a desk). A usable fix within 50 m of the
-  anchor clears the veto. Otherwise, once the grace period ends, the next
-  confirmed departure ends the stay even if home WiFi is still in range.
-  Range is at least −85 dBm (`SEEN_MIN_RSSI`) on the home link or in a scan
-  while the radio sleeps after it (including a hidden home's learned
-  BSSIDs), or at least −75 dBm (`ROAM_MIN_RSSI`) in a scan otherwise.
-
-<!-- /coderabbit-ai-generated:v1 -->
+- **Leaving home:** a current protected home association at or above −85 dBm
+  (`SEEN_MIN_RSSI`) can hold a confirmed GNSS departure while checking for a return.
+  The hold ends after 60 seconds, when the departure buffer fills, or when the
+  link no longer qualifies. A fix within 150 m resets the hold. Scan sightings
+  can wake Wi-Fi to reconnect; they cannot hold a departure.
 - **After a fix gap** (over 30 s): fixes more than 150 m from the open window
   restart both windows; more than 50 m restart only the open one, so two
   places are never mixed while what it held stays held. The previous window
@@ -347,9 +342,26 @@ tell a stay from a drive, so the stay filter works on positions.
 - A walk (1.4 m/s) is never a stay: its centroid moves on by more than 50 m a
   minute.
 
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## WiFi
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:db11256f6613102dcb71dd2771480fe6ba4e4f5486f41d525a64ed1ea1eaa7e4 -->
+
+### Saved home positions
+
+The logger matches each learned home position to the original SSID bytes.
+In `/home_pos`, the hex field for a non-ASCII SSID starts with `:` to
+distinguish it from records written by older firmware using the display
+name. Older records with a potentially ambiguous name are ignored. A home
+stay with a usable fix learns the position again.
+
 ### Choosing a network
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 1. Scan once, keep the strongest BSSID per SSID.
 2. Try a home AP at ≥ −75 dBm first, then other visible known APs, strongest
@@ -421,8 +433,12 @@ late: a stay left without a fix ends after its 6 scans, ~6 minutes instead of
 1. A charger's or a bank's lift, no battery, a cell at 99 % or more and the
 first 10 minutes after unplugging (no fit yet) keep the 5 s pulse.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:247a7ad078d79b743983718807a8383ae1d15220c7e2833385fe6a64506001d8 -->
+
 With the status page on (`WEB`), a keep-alive scan that sees a home network
-(a hidden home: one of its learned BSSIDs) at ≥ −85 dBm (`SEEN_MIN_RSSI`:
+(a hidden home: a BSSID from its legacy cache) at ≥ −85 dBm (`SEEN_MIN_RSSI`:
 a home it connects to at −78 dBm used to wait an hour) while the radio
 sleeps or found nothing starts a round at once
 (`wifi home in range`): after a router restart the page used to stay down
@@ -431,6 +447,8 @@ link that dropped somewhere the scan cannot vouch for (a hotspot with
 `WEB_AWAY`, a home that dropped below −85 dBm) searches with the backoff
 for `WEB_SEARCH` instead of waiting for the scan; a round that fails after
 the radio slept on purpose does not count as a drop.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### CPU clock
 
@@ -443,6 +461,10 @@ again (3 tries); a clock refused every time is left alone for 30 minutes
 each status line, POST or not), so one passing failure of the drop-back
 after a POST does not keep the board at 160 MHz.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:27d83fd4d7270564debb5c18f39d3f03807ea2d059b9f56058ed92a1603e549c -->
+
 ### Roaming home
 
 On a non-home network, when nearly stopped (speed below
@@ -450,30 +472,24 @@ On a non-home network, when nearly stopped (speed below
 to a home AP at ≥ −75 dBm. It backs off to 60 minutes only after a failed
 switch to a visible home; stopping after a drive resets that only when a
 visible home is in view. A hidden home is tried with `bssid=None` (matched by
-SSID) when a strong empty-SSID AP is seen, learned or not (another node of a
-mesh may not be learned yet); a neighbour's hidden AP can cause a false
+SSID) when a strong empty-SSID AP is seen, cached or not (another node of a
+mesh may be unknown); a neighbour's hidden AP can cause a false
 attempt, and switching to a hidden home can be slower.
 
 ### Hidden home
 
-While connected to it (and only then) the logger learns
-the BSSID it is on: one scan, the record the IDF names with the hidden SSID
-if it shows one, else the only empty-SSID AP on the link's channel within
-8 dB of its RSSI. Connected through another node, that one is learned too.
-Up to 4 are kept, in `/home_aps` (hex, one per line, rewritten only when the
-list changes, never into the flash reserve), so they survive a reboot. A
-learned BSSID that is not the link for 5 hidden-home connects
-(`HOME_AP_MISS`), or that the scan shows with a visible SSID, is dropped,
-so a wrong one does not stick. Once some are learned, only those count for
-"home in range" (stay departures), the keep-alive wake and the immediate
-retry, so a neighbour's hidden AP no longer cancels a departure; any strong
-empty-SSID AP still counts for the boot preference and roaming (weaker
-evidence: a node not learned yet). Until then (or with two candidates in
-that scan) any strong empty-SSID AP counts, as before. A failed hidden-home
-try skips that AP for an hour (never one of the learned BSSIDs; cleared when
-the hidden home connects), and failed hidden-home roams back off on their
-own (10 minutes doubling to 60) without slowing the check for a visible
-home.
+MicroPython 1.29 on ESP32 does not expose the associated BSSID. The logger
+does not learn BSSIDs from advertisements. Existing `/home_aps` files
+are read as reconnect hints only: up to four hex entries can help trigger
+a keep-alive wake or an immediate retry. A strong empty SSID can still
+suggest a boot or roaming attempt when the AP is unknown. With no hints,
+the regular search can take longer to find a hidden network.
+
+A failed hidden-home try skips that AP for an hour (except cached hints;
+the skip is cleared when the hidden home connects). Failed hidden-home
+roams back off on their own without slowing checks for a visible home.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Upload
 

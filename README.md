@@ -35,7 +35,7 @@ u-blox receiver and an OLED).
   button held for 8 s, the board deep-sleeps with the GNSS, the display and the
   unused LoRa radio off (about 15-30 µA, estimated). The USER button or the
   reset button wakes it; the gap goes up to Dawarich as an anchor point every
-  10 minutes at the place it slept, once a fix or NTP tells the time.
+  10 minutes at the place it slept, once a fix tells the time.
 - **Runs unattended:** hardware watchdog, crash recovery, boot-loop guard.
 
 ## Quick start

@@ -849,14 +849,15 @@ def _sl_drop():
     except OSError:
         pass
 
-def _sl_boot(idle):
+def _sl_boot(idle, saved=False):
     """At boot: a gap SLEEP_FILE kept (the idle sleep's) is to be filled
     (_sl_ghosts, from sleep_tick). idle: the wake from that sleep (its
     mark in RTC memory, cause DEEPSLEEP: the USER button), whose board
     clock ran on through it: the wake's UTC by it kept (_sl_est) for when
-    no fix or NTP tells the time in SLEEP_CLOCK_WAIT. Otherwise a power-on
+    no fix tells the time in SLEEP_CLOCK_WAIT, if this sleep saved the
+    GPS-set board clock. Otherwise a power-on
     (the reset button, or the cell empty and charged) or another reset:
-    the board clock starts again, the time waits for a fix or NTP. One
+    the board clock starts again, the time waits for a fix. One
     diag line. Never raises."""
     _sl_st[:] = [None, None, False, None]
     _sl_p[:] = [None, None, False]
@@ -869,7 +870,7 @@ def _sl_boot(idle):
         how = "button" if idle else (
             "reset" if L._cause() == getattr(L.machine, "PWRON_RESET", 1)
             else "boot %s" % L._cause())
-        if idle and r[3] >= 0:
+        if idle and saved and r[3] >= 0:
             t = _sl_rtc_s()
             e = None if t is None or r[0] < 0 else r[0] + t - r[3] - L._stamp()
             if e is not None and e > r[0]:
@@ -929,7 +930,7 @@ def _sl_ghosts(r, end, src):
     _sl_drop()
 
 def _sl_ghost_tick():
-    """The gap's end, once known: the wake's UTC by a fix's clock or NTP's
+    """The gap's end, once known: the wake's UTC by a fix's clock
     (its time now less the uptime), else after SLEEP_CLOCK_WAIT by the
     board clock (_sl_est: a wake from the idle sleep only)."""
     r = _sl_rec[0]
@@ -937,8 +938,6 @@ def _sl_ghost_tick():
         return
     c = L.log.get("clock")
     src = "gps"
-    if c is None:
-        c, src = L._ntp[0], "ntp"
     if c is not None:
         end = L._utc_s(c) - L._stamp()
     elif _sl_est[0] is not None and L._age_s(_sl_t0[0]) >= L.SLEEP_CLOCK_WAIT:
@@ -1079,18 +1078,18 @@ def _sl_lora():
         return False
 
 def _sl_save(why):
-    """The gap's start into SLEEP_FILE: the UTC time (a fix's clock, else
-    NTP's; -1 without), the stay's anchor (else the last point; "-"
-    without), the board clock once set (-1 otherwise: it starts at 2000
-    each boot) and why. A gap not filled yet (no time since its wake) is
+    """The gap's start into SLEEP_FILE: UTC by a fix (-1 without), the
+    stay's anchor (else the last point; "-" without), the board clock
+    if GPS set it (-1 otherwise) and why. A gap not filled yet is
     kept: the next one's fill starts from it. -> the line, or None."""
     if _sl_rec[0] is not None:
         return None
-    c = L.log.get("clock") or L._ntp[0]
+    c = L.log.get("clock")
     s0 = L._utc_s(c) if c is not None else -1
     sl = L.log.get("still") or {}
     pos = (sl.get("anchor") if sl.get("active") else None) or L.log.get("prev")
-    rtc = _sl_rtc_s() if L._rtc_set[0] else None
+    rtc = (_sl_rtc_s() if c is not None and L._rtc_set[0]
+           and L._rtc_ntp[0] is None else None)
     line = "%d %s %s %d %s\n" % (
         s0, "-" if pos is None else "%.6f" % pos[0],
         "-" if pos is None else "%.6f" % pos[1],
@@ -1143,8 +1142,11 @@ def _sl_go(why):
         return
     st = _sl_st[0]
     end = _run_end()
+    mark = b"idle"
     try:
         rec = _sl_save(why)
+        if rec is not None:
+            mark = b"idle saved"        # the RTC baseline belongs to this sleep
     except Exception as e:
         rec = "failed %r" % (e,)
     lora = _sl_lora()
@@ -1163,7 +1165,7 @@ def _sl_go(why):
         except Exception:
             pass
     try:
-        _rtc_write(t=b"idle")
+        _rtc_write(t=mark)
     except Exception:
         pass
     for pin in (L.HELTEC_VBAT_CTL, L.HELTEC_VEXT):

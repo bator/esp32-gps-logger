@@ -78,7 +78,7 @@ _sl_saved = dict(esp32=gl.esp32, diag=gl._diag_write, after=gl.SLEEP_AFTER,
                  pressed=gl._bat._sl_pressed, usb=gl._bat._usb_host,
                  log_dir=gl.LOG_DIR, softspi=getattr(machine_mod, "SoftSPI", None),
                  boot_ok=gl._boot_ok_done, cause=_reset_cause[0], rtc=RTC.mem,
-                 rtc_dt=RTC.dt, rtc_set=gl._rtc_set[0])
+                 rtc_dt=RTC.dt, rtc_set=gl._rtc_set[0], rtc_ntp=gl._rtc_ntp[0])
 _sl_lines = []
 _sl_dir = tempfile.mkdtemp(prefix="sleep-")
 _sl = {}
@@ -134,7 +134,7 @@ try:
           _sl["early"] is None and _sl["idle"] == "slept"
           and _deepsleeps[n_:] == [None]
           and gl.esp32.ext0 == [(gl.HELTEC_USER, False)]
-          and RTC.mem == b"0\nidle"
+          and RTC.mem == b"0\nidle saved"
           and (gl.HELTEC_VBAT_CTL, 0, True) in _sl["holds"]
           and (gl.HELTEC_VEXT, 0, True) in _sl["holds"]
           and (gl.HELTEC_LORA[0], 1, True) in _sl["holds"]
@@ -286,8 +286,12 @@ try:
     _reset_cause[0] = 1
     gl._bat._sl_boot(False)
     _sl["g_woke"] = list(_sl_lines)
+    gl._ntp[0] = (_sl_s0 + 86400, gl._stamp())
     _sl_ticks(60 * 1000, step=1000)
     _sl["g_wait"] = sorted(os.listdir(_sl_dir))
+    check("SLEEP-GAP-NTP: provisional NTP leaves the saved gap intact",
+          _sl["g_wait"] == [] and _sl_read() ==
+          "%d 47.500000 19.050000 -1 idle\n" % _sl_s0, repr(_sl_read()))
     _sl_end = _sl_s0 + 3 * 3600 + 125    # (the wake)
     gl.log["clock"] = (_sl_end + gl._stamp(), gl._stamp())
     _sl_left0 = gl.up["left"] or 0
@@ -318,7 +322,20 @@ try:
                   for l_ in _sl_lines), repr((_sl, _sl_lines)))
     os.remove(_sl_p)
 
-    # SLEEP-GAP-CLOCK: the button's wake (the idle mark) without a fix or NTP
+    _sl_setup(clock_s=None)
+    gl._rtc_ntp[0] = gl._ntp[0] = (220000000, gl._stamp())
+    gl._rtc_set[0] = True
+    RTC.dt = (2026, 12, 12, 5, 20, 0, 0, 0)
+    sl_provisional = gl._bat._sl_save("idle").split()
+    gl.log["clock"] = (220000000, gl._stamp())
+    sl_gps_start = gl._bat._sl_save("idle").split()
+    check("SLEEP-SAVE-NTP: use no provisional start or NTP-set board clock",
+          (sl_provisional[0], sl_provisional[3], sl_gps_start[0], sl_gps_start[3])
+          == ("-1", "-1", "220000000", "-1"), repr((sl_provisional, sl_gps_start)))
+    _sl_rm()
+    gl._rtc_set[0], gl._rtc_ntp[0] = _sl_saved["rtc_set"], _sl_saved["rtc_ntp"]
+
+    # SLEEP-GAP-CLOCK: the button's wake (the idle mark) without a fix
     # takes the board clock's time of the wake after SLEEP_CLOCK_WAIT; a
     # gap past SLEEP_GHOST_MAX is filled up to it; a name taken goes on a
     # second
@@ -334,8 +351,10 @@ try:
     open(_sl_taken, "w").close()
     del _sl_lines[:]
     _reset_cause[0] = 4
-    gl._bat._sl_boot(True)
+    RTC.mem = b"0\nidle saved"
+    gl._bat._sl_boot(True, gl._idle_woke(saved=True))
     _sl["c_woke"] = list(_sl_lines)
+    gl._ntp[0] = (_sl_s0 + 86400, gl._stamp())
     _sl_ticks((gl.SLEEP_CLOCK_WAIT - 70) * 1000, step=1000)
     _sl["c_wait"] = sorted(os.listdir(_sl_dir))
     _sl_ticks(80 * 1000, step=1000)
@@ -346,7 +365,7 @@ try:
             _sl["c_n"] = len(f_.read().splitlines()) - 2
     except OSError:
         _sl["c_n"] = None
-    check("SLEEP-GAP-CLOCK: the button's wake without a fix or NTP fills the "
+    check("SLEEP-GAP-CLOCK: the button's wake without a fix fills the "
           "gap by the board clock after SLEEP_CLOCK_WAIT, SLEEP_GHOST_MAX of "
           "it at most; a track of the first point's name there: the next "
           "second's",
@@ -381,17 +400,22 @@ try:
     # SLEEP-KEEP: a gap not filled yet (no time since the wake) is kept by
     # the next sleep: the fill starts from the first
     _sl_setup(clock_s=None)
+    _sl_kept = "220000000 47.500000 19.050000 220000000 idle\n"
     with open(gl.SLEEP_FILE, "w") as f_:
-        f_.write("220000000 47.500000 19.050000 -1 idle\n")
+        f_.write(_sl_kept)
     gl._bat._sl_boot(False)
     gl._bat._sl_pressed = _sl_press(_clock[0] + gl.SLEEP_HOLD + 200)
     _sl["k"] = _sl_ticks(gl.SLEEP_HOLD + 500)
     gl._bat._sl_pressed = _sl_saved["pressed"]
     check("SLEEP-KEEP: a sleep before its gap was filled keeps that gap's "
-          "start", _sl["k"] == "slept"
-          and _sl_read() == "220000000 47.500000 19.050000 -1 idle\n",
+          "start", _sl["k"] == "slept" and _sl_read() == _sl_kept,
           repr((_sl["k"], _sl_read())))
-
+    RTC.dt = (2027, 1, 12, 1, 20, 0, 0, 0)
+    gl._bat._sl_boot(True, gl._idle_woke(saved=True))
+    _sl_ticks((gl.SLEEP_CLOCK_WAIT + 1) * 1000, step=1000)
+    check("SLEEP-KEPT-RTC: a retained gap cannot use the newer sleep's RTC",
+          _sl_read() == _sl_kept and gl._bat._sl_est[0] is None
+          and os.listdir(_sl_dir) == [], repr((_sl_read(), RTC.mem)))
     # The stay filter has not yet seen enough fixes to end the stay, but
     # automatic sleep must already refuse to turn off tracking.
     def _sl_departing():
@@ -441,3 +465,29 @@ finally:
     gl.log_reset()
     gl._wf.wifi_reset()
     shutil.rmtree(_sl_dir, ignore_errors=True)
+
+# An untrusted clock does not classify history dates. Under storage pressure,
+# even a GPS bound that predates every file must leave a day on disk.
+with tempfile.TemporaryDirectory() as _ht_dir:
+    _ht_saved = gl.HIST_DIR, gl.free, gl.log["clock"], gl._ntp[0]
+    _ht_names = ["20261113.trb", "20261114.trk", "20261115.trb", "20261115.trk"]
+    _ht_early = (gl._kb_time(b"20261101T120000Z", 0), gl._stamp())
+    try:
+        gl.HIST_DIR = _ht_dir
+        gl.log["clock"], gl._ntp[0] = None, _ht_early
+        _ht_left = []
+        for _ht_gps, _ht_want in ((None, 1), (None, 10), (_ht_early, 10)):
+            gl.log["clock"] = _ht_gps
+            gl.free = lambda: len(_ht_names) - len(os.listdir(_ht_dir))
+            for _ht_name in _ht_names:
+                with builtins.open(os.path.join(_ht_dir, _ht_name), "wb") as _ht_f:
+                    _ht_f.write(b"x")
+            gl._hist_trim(_ht_want)
+            _ht_left.append(sorted(os.listdir(_ht_dir)))
+        check("HIST-KEEP-DAY: NTP-only cleanup stops once there is room; "
+              "if space is still short, both formats of the newest day "
+              "stay even when all files are beyond the GPS bound",
+              _ht_left == [_ht_names[1:], _ht_names[2:], _ht_names[2:]],
+              repr(_ht_left))
+    finally:
+        gl.HIST_DIR, gl.free, gl.log["clock"], gl._ntp[0] = _ht_saved

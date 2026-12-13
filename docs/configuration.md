@@ -47,6 +47,10 @@ Constants at the top of `gps_logger.py`; most never need changing.
 
 ## Stays
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:14a0c74d017db55c18a83fbc2edf0d2058ab934b60de5d6853cdd433eff8cfbd -->
+
 | Constant | Default | Meaning |
 |----------|---------|---------|
 | `STILL_WINDOW` / `STILL_MIN_FIXES` | 60 s / 10 | Centroid window and the usable fixes it needs |
@@ -59,7 +63,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STILL_HEARTBEAT` | 5 min | Anchor point interval away from home |
 | `HOME_HEARTBEAT` | 0 (off) | Anchor point interval at home (`.env` `HOME_HEARTBEAT`, 600–86400 s) |
 | `STILL_FILE` | 30 min | Age at which an away stay's file is closed on WiFi |
-| `STILL_HOME_HOLD` | 60 s | Wait after a refused home departure |
+| `STILL_HOME_HOLD` | 60 s | Maximum time a current protected home link can hold a GNSS departure |
 | `STILL_GAP` | 30 s | Time without a usable fix that counts as a gap |
 | `STILL_HOME_FIX` | 5 min | An away stay whose last usable fix is younger when the home WiFi is up (no fix for `STILL_GAP`) becomes a home stay; older, it ends |
 | `HOME_POS_NEAR` / `HOME_POS_MAX` / `HOME_POS_FILE` | 300 m / 4 / `/home_pos` | ... and only when its anchor is this close to a home position learned from a home stay on the home network that is up (with none learned on it yet the flip is unconfirmed: no home veto until a usable fix within `STILL_EXIT`); how many are kept over all home networks, the last proven first; the file that keeps them across reboots ("lat lon ssid", the SSID in hex) |
@@ -70,7 +74,13 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STAY_WIFI` / `STAY_WIFI_LEARN` / `STAY_WIFI_MAX` | on / 3 / 16 | Away stay ends when its access points are gone: on, scans that learn them, how many kept |
 | `STAY_WIFI_MISS` / `STAY_WIFI_GONE` | 6 / 60 s | Scans in a row without any of them, and the least time they span |
 
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## WiFi
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e28831dec76cd885eca890c55757b8ee697e9a1a7d2bb0e5ff3cf36f859c2837 -->
 
 | Constant | Default | Meaning |
 |----------|---------|---------|
@@ -86,8 +96,10 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `SEEN_MIN_RSSI` | −85 dBm | With `WEB`, a home a keep-alive scan sees at least this strong starts a round while the radio sleeps; also home range on the home link and in the scan while the radio sleeps after it |
 | `UNLISTED_EVERY` | 4 | A network a good scan did not list is tried every Nth round (hidden ones also whenever the scan shows an empty-SSID AP) |
 | `WEB_SEARCH` | 30 min | With `WEB` and no keep-alive scan that can see home (none, or a hidden home not learned yet), failed rounds keep searching this long before sleeping |
-| `BLANK_BAD_HOLD` / `HOME_AP_MAX` / `LEARN_RSSI` | 1 h / 4 / 8 dB | Hidden home: a blank AP whose try failed is skipped; learned BSSIDs kept; RSSI match for learning |
-| `HOME_AP_MISS` / `HOME_APS_FILE` | 5 / `/home_aps` | Hidden-home connects through other BSSIDs before an unseen learned one is dropped; the file that keeps them across reboots |
+| `BLANK_BAD_HOLD` | 1 h | Hidden home: how long to skip a blank AP whose try failed |
+| `HOME_AP_MAX` / `HOME_APS_FILE` | 4 / `/home_aps` | Maximum number of legacy hidden AP hints read for reconnects and the file they come from |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Upload
 
@@ -134,7 +146,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `RESET_STATE_REG` | `0x60008038` | The chip's own reset cause (`RTC_CNTL_RESET_STATE_REG`, bits 5:0; ESP-IDF `soc/esp32s3`), read through `machine.mem32` on an ESP32-S3 at every power-on boot, at the import (the GNSS's rail and the UART's TX kept off until the battery check lets it boot, as on a wake) and by the battery check: MicroPython 1.29 reports a brownout as a power-on, and anything but the chip's power-on (1; ESP-IDF's brownout interrupt resets by software, 3, the detector itself 15) is one: when its first measurement on the battery is under `VBAT_BO_KNEE` (or the cutoff, when higher), or it follows a brownout's boot that went on less than 60 s before, its line is a wake's (`VBAT_RESUME`: off the load that browned it out the cell rests back up, and a run over the cutoff browned out again before the running cutoff measured, each boot writing), so it sleeps over the cutoff too; its rise (`VBAT_BOOT_RISE`) does not start it, nor a reset's charging start kept in RTC memory, and under the line it writes nothing and shows no sign, a failed ADC read's line too (said once a boot goes on; the boot line after counts them, `brownouts N`). At the knee or over it boots as a power-on, its boot line saying `brownout V`. Not tried on the board yet |
 | `VBAT_SIGN` / `VBAT_SIGN_BOOT` | 3 s / 1 s | How long the display shows an empty battery (a red outline, `0%`) before the cutoff's sleep: running at full light; at a power-on or a reset's boot 1 s at `TFT_LIGHT` (30 %: the GNSS's rail on, the cell at its weakest; none at a brownout's, `RESET_STATE_REG`, nor where one goes unseen); not on a wake (the GNSS's rail, the display's, is off) |
 | `SLEEP_AFTER` / `SLEEP_HOLD` / `SLEEP_RELEASE` | 1 h / 8 s / 30 s | The idle sleep: after this long in a stay (`.env` `SLEEP_AFTER`, 0 off), or the USER button held this long, deep sleep until the USER button (ext0, GPIO0 low) or the reset button; it waits for the button's release (held, the ext0 wake would fire at once), and a button still down after `SLEEP_RELEASE` is stuck: no sleep |
-| `SLEEP_UP_WAIT` / `SLEEP_GHOST` / `SLEEP_GHOST_MAX` / `SLEEP_CLOCK_WAIT` | 10 min / 10 min / 7 d / 15 min | On WiFi the sleep waits this long at most for what is still to upload; after the wake the gap gets an anchor point every `SLEEP_GHOST` at the place it slept, `SLEEP_GHOST_MAX` of it at most, once a fix or NTP tells the time; a wake by the USER button without either takes the board clock's after `SLEEP_CLOCK_WAIT` (it ran on through the sleep, on the RTC's slow clock: minutes off a day, estimated); the reset button's has no board clock and waits for them |
+| `SLEEP_UP_WAIT` / `SLEEP_GHOST` / `SLEEP_GHOST_MAX` / `SLEEP_CLOCK_WAIT` | 10 min / 10 min / 7 d / 15 min | On WiFi the sleep waits this long at most for what is still to upload; after wake the gap gets an anchor point every `SLEEP_GHOST` at the place it slept, `SLEEP_GHOST_MAX` of it at most, once a fix tells the time. A wake by the USER button can use the board clock after `SLEEP_CLOCK_WAIT` if GPS set it before sleep (it ran through sleep on the RTC's slow clock: minutes off a day, estimated). A reset waits for a fix. |
 | `SLEEP_FILE` | `/sleep` | The sleep's start: UTC seconds since 2020 (-1 unknown), lat, lon (`-` unknown), the board clock (-1 unset), why. On flash, not RTC memory: the reset button is a power-on |
 | `VBAT_EVERY` / `VBAT_HIST` / `VBAT_SPAN` / `VBAT_DROP` | 60 s / 31 / 10 min / 2 | The time left (`vbat_left_s`): a sample of the per cent a minute, the last 30 min kept; none until they span this long and their fit falls this many points |
 | `VBAT_JUMP_MV` / `VBAT_KNEE` | 45 mV / 10 % | A jump of the samples (their per cent back in whole mV on `VBAT_OCV`, where a point is 4-16 mV, 16-105 under 10 %) off the median of the last 3, two samples in a row, starts them again: the charger put on or taken off (the unplug step 60 mV, the charger's lift 180 mV, the board's noise 6.5 mV); under `VBAT_KNEE` per cent a jump down is the cell's own fall and starts nothing |
