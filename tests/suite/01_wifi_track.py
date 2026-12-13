@@ -1777,7 +1777,7 @@ try:
     WLAN.ok = set(["home", "phone"])
     WLAN.connects = []
     gl.st["speed"] = None
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
     check("HID: roam tries hidden home when empty-SSID AP is strong",
@@ -1808,7 +1808,7 @@ try:
     WLAN.ok = set(["home", "phone"])
     WLAN.connects = []
     gl.st["speed"] = None
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
     check("HID: roam does not pin to a stronger neighbour hidden AP",
@@ -1825,7 +1825,7 @@ try:
     gl._wf.wifi["roam_backoff"] = gl.ROAM_BACKOFF_MAX
     gl._wf.wifi["moved_at"] = gl._stamp() - 60
     gl._wf.wifi["roam_at"] = gl._stamp()
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl.st.update(valid=True, date="2026-10-05", time="18:00:00",
                  lat=52.5, lon=13.4, pos_at=_clock[0], speed=0,
                  status="A", quality=1, fixtype=3)
@@ -1851,7 +1851,7 @@ try:
     WLAN.ok = set(["phone"])
     WLAN.connects = []
     gl.st["speed"] = None
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl._wf.wifi["roam_backoff"] = gl.ROAM_CHECK
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
@@ -1866,7 +1866,7 @@ try:
     gl._wf.wifi["ssid"] = "phone"
     for _ in range(5):
         _clock[0] += gl.FAIL_HOLD
-        gl._wf.wifi["failed"].pop("home", None)
+        gl._wf.wifi["failed"].pop(b"home", None)
         gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
         if WLAN.instances:
             WLAN.instances[-1]._status = 3
@@ -1922,7 +1922,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
     check("roam backoff: 5 min later does not retry a failed roam",
@@ -1930,7 +1930,7 @@ try:
           "connects=%s backoff=%s" % (WLAN.connects, gl._wf.wifi.get("roam_backoff")))
     WLAN.connects = []
     _clock[0] += gl.FAIL_HOLD
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl._wf.wifi["roam_at"] = gl._stamp() - gl._wf.wifi["roam_backoff"] // 1000
     gl._wf.wifi_tick()
     check("roam backoff: retries after the doubled interval",
@@ -1942,7 +1942,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_backoff"] = gl.ROAM_CHECK
     WLAN.scan_aps = [("PhoneHotspot", -40)]
     WLAN.connects = []
@@ -1957,14 +1957,14 @@ try:
             WLAN.instances[-1]._status = 3
         gl._wf.wifi["state"] = "connected"
         gl._wf.wifi["home"] = False
-        gl._wf.wifi["ssid"] = "PhoneHotspot"
+        gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     check("roam backoff: unseen home keeps the 5 min interval",
           (gl._wf.wifi.get("roam_backoff") or 0) == gl.ROAM_CHECK
           and WLAN.connects == [],
           "backoff=%s connects=%s" % (
               gl._wf.wifi.get("roam_backoff"), WLAN.connects))
     # long trip then home appears: still due in 5 min, not 45–60
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     _clock[0] += gl.FAIL_HOLD
     WLAN.scan_aps = [("home", -55), ("PhoneHotspot", -40)]
     WLAN.ok = set(["home", "PhoneHotspot"])
@@ -1973,7 +1973,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
     check("roam: after a long hotspot trip, visible home is tried at 5 min",
@@ -1991,7 +1991,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_backoff"] = gl.ROAM_CHECK
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
@@ -1999,7 +1999,7 @@ try:
           WLAN.connects == [],
           "connects=%s" % (WLAN.connects,))
     # stale speed (no fresh fix) must not block
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl.st["pos_at"] = _clock[0] - gl._rcv.STALE - 1
     gl.st["speed"] = 50
     WLAN.connects = []
@@ -2007,7 +2007,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_at"] = gl._stamp() - gl.ROAM_CHECK // 1000
     gl._wf.wifi_tick()
     check("roam: stale speed does not skip the home scan",
@@ -2021,8 +2021,8 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
-    gl._wf.wifi["failed"].pop("home", None)
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
+    gl._wf.wifi["failed"].pop(b"home", None)
     gl._wf.wifi["roam_backoff"] = gl.ROAM_BACKOFF_MAX
     gl._wf.wifi["moved_at"] = gl._stamp() - 60
     gl.st["speed"] = 0
@@ -2032,7 +2032,7 @@ try:
         WLAN.instances[-1]._status = 3
     gl._wf.wifi["state"] = "connected"
     gl._wf.wifi["home"] = False
-    gl._wf.wifi["ssid"] = "PhoneHotspot"
+    gl._wf.wifi.update(ssid="PhoneHotspot", ssid_key=b"PhoneHotspot")
     gl._wf.wifi["roam_at"] = gl._stamp()
     gl._wf.wifi_tick()
     check("roam: stop after driving resets backoff and scans",
@@ -2052,7 +2052,7 @@ try:
     WLAN.connects = []
     gl._wf.wifi_tick()
     check("LL1: first drop is 'lost', not a stale connecting fail",
-          gl._wf.wifi["state"] == "lost" and "home" not in gl._wf.wifi["failed"])
+          gl._wf.wifi["state"] == "lost" and b"home" not in gl._wf.wifi["failed"])
     for _ in range(3):
         gl._wf.wifi_tick()
     check("LL1: IDF auto-reconnect restores home within grace",
@@ -2092,7 +2092,7 @@ try:
         if gl._wf.wifi["state"] == "connected":
             break
     check("K7: leftover AUTH_FAIL does not mark a good net failed",
-          gl._wf.wifi["state"] == "connected" and "home" not in gl._wf.wifi["failed"],
+          gl._wf.wifi["state"] == "connected" and b"home" not in gl._wf.wifi["failed"],
           "state=%s failed=%s" % (gl._wf.wifi["state"], gl._wf.wifi["failed"]))
     check("K7: leftover does not double the reconnect backoff",
           gl._wf.wifi["backoff"] == gl.WIFI_RETRY,

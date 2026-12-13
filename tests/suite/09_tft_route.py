@@ -85,6 +85,36 @@ check("UC-GSV-ROUND: a round per receiver second: without GPS in the mask a list
       "is made; GPS's empty sentence of another signal ends the last sky",
       _ng == [(2, 11, 37), (3, 22, 30)] and _dark == ([], 0), repr((_ng, _dark)))
 
+# Exercise both caps with a small heap budget, without changing the UART cadence.
+_sv_rcv = hl._rcv
+_sv_max, _sv_sec, _sv_now = _sv_rcv.UC_SV_MAX, list(_sv_rcv._sec), _clock[0]
+_sv_gsa = "GNGSA,A,3,270,14,14,17,20,,,,,,,,1.2,0.8,0.9,1"
+_sv_gsv = "GPGSV,1,1,04,270,40,100,33,14,40,100,30,17,40,100,31,20,40,100,32,1"
+_sv_l5 = "GPGSV,1,1,01,14,40,100,40,8"
+try:
+    _sv_rcv.UC_SV_MAX = 2
+    _sv_rcv._sec[0] = "120000"
+    _uc_feed(hl, _nmea(_sv_gsa), _nmea(_sv_gsa), _nmea(_sv_gsv), _nmea(_sv_l5))
+    _sv_u = _sv_rcv._uc_sv
+    _sv_kept = (list(_sv_u["used"]), sorted(_sv_u["new"]), _sv_u["new"].get(14))
+    _clock[0] += _sv_rcv.UC_SV_AGE - 1
+    _uc_feed(hl, _nmea(_sv_gsa), _nmea(_sv_l5))
+    _sv_alive = _sv_u["open"] and len(_sv_u["used"]) == 2
+    _clock[0] += 1
+    _sv_rcv.read_uart()                  # empty UART; host uptime alone expires both
+    _sv_expired = not (_sv_u["open"] or _sv_u["new"] or _sv_u["used"])
+    _sv_expired = _sv_expired and hl.st["svs"] is None
+    _uc_feed(hl, _nmea(_sv_gsa), _nmea(_sv_gsv), _nmea(_sv_l5), _nmea(_sv_gsv))
+    _sv_recovered = [(v[0], v[1], v[4]) for v in hl.st["svs"] or []]
+finally:
+    _sv_rcv.UC_SV_MAX, _sv_rcv._sec[:], _clock[0] = _sv_max, _sv_sec, _sv_now
+    _sv_rcv.reset()
+check("UC-SV-BOUNDS: distinct IDs only, bounded rounds still update known satellites, "
+      "and host expiry discards unfinished rounds even with a frozen receiver second",
+      _sv_kept == ([14, 17], [14, 17], [40, 40, 100, 30, 40])
+      and _sv_alive and _sv_expired and sorted(_sv_recovered) == [(14, 40, True), (17, 31, True)],
+      repr((_sv_kept, _sv_alive, _sv_expired, _sv_recovered)))
+
 # GPS_SYS: a mask set once, only when the receiver has another
 class _UcSys(_UcUart):
     has = "H35155"

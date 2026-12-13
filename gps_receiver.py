@@ -767,15 +767,32 @@ def _uc_line(p):
 
 _UC_GNSS = {"GP": 0, "GA": 2, "GB": 3, "GQ": 5, "GL": 6}  # (GNSS's numbers)
 _UC_SYS = {1: 0, 2: 6, 3: 2, 4: 3, 5: 5}  # GSA's system id -> gnssId
+UC_SV_MAX = 128                          # heap budget per satellite collection
+UC_SV_AGE = 2 * GSV_EVERY * 1000          # ms from round start; enough for a
+                                         # closing GSV at the configured rate
 _uc_sv = {}
 
 def _uc_sv_new():
     """No satellite round begun, no GSA list, no GSV window (reset, a
     receiver restart)."""
     _uc_sv.update(new={}, open=False, until=None, used=[], gsa=None, gt=None,
-                  sec=None, head=None, skip_at=None)
+                  sec=None, head=None, skip_at=None, gsa_start=None, gsv_start=None)
 
 _uc_sv_new()
+
+def _uc_sv_expire(now):
+    """Discard unfinished state even if the receiver's second never changes."""
+    u = _uc_sv
+    at = u["gsa_start"]
+    if at is not None and _age(now, at) >= UC_SV_AGE:
+        u["used"].clear()
+        u["gsa_start"] = None
+    at = u["gsv_start"]
+    if at is not None and _age(now, at) >= UC_SV_AGE:
+        u["new"].clear()
+        u["open"], u["gsv_start"], u["head"] = False, None, None
+
+
 # GSV's signal id (its last field) -> its band, 1 (L1/E1/B1) or 5 (L5/E5a/
 # B2a), keyed gnssId << 8 | id (UFirebird II spec, table 1-3); others none
 _UC_BAND = {0 << 8 | 1: 1, 0 << 8 | 8: 5, 2 << 8 | 7: 1, 2 << 8 | 1: 5,
@@ -825,20 +842,25 @@ def _uc_gsa(talker, f):
         ids = []
         for x in f[3:15]:
             v = _num(x, int)
-            if v is not None:
+            if v is not None and 1 <= v <= 255:  # ID in the key's low byte
                 ids.append(g << 8 | v)
     u = _uc_sv
     now = time.ticks_ms()
+    _uc_sv_expire(now)
     e = _sec[0]
-    if e is not None:
-        if e != u["gt"]:
-            u["used"] = []
+    if (u["gsa_start"] is None or (e is not None and e != u["gt"])
+            or (e is None and not _recent(now, u["gsa"], UC_GSA_GAP))):
+        u["used"], u["gsa_start"] = [], now
+        if e is not None:
             u["gt"] = e
-    elif not _recent(now, u["gsa"], UC_GSA_GAP):
-        u["used"] = []
     u["gsa"] = now
     if ids:
-        u["used"].extend(ids)
+        used = u["used"]
+        for k in ids:
+            if len(used) >= UC_SV_MAX:
+                break
+            if k not in used:
+                used.append(k)
 
 def _uc_gsv(talker, f):
     """One GSV sentence into a round's list (the same satellite on two
@@ -860,10 +882,12 @@ def _uc_gsv(talker, f):
     sats = []
     for i in range(4, len(f) - 3, 4):
         n = _num(f[i], int)
-        if n is not None:
+        if n is not None and 1 <= n <= 255:  # cannot overlap the system bits
             sats.append((n, _num(f[i + 1], int), _num(f[i + 2], int),
                          _num(f[i + 3], int) or 0))
     u = _uc_sv
+    now = time.ticks_ms()
+    _uc_sv_expire(now)
     e = _sec[0]
     new = e is not None and e != u["sec"]    # its second's first GSV
     u["sec"] = e
@@ -875,14 +899,14 @@ def _uc_gsv(talker, f):
         st["svs"] = [(k & 255, v[0], v[1], 0 if v[2] is None else v[2],
                       k in used, False, k >> 8, v[3], v[4])
                      for k, v in u["new"].items()]
-        st["svs_at"] = time.ticks_ms()
-        u["new"], u["open"] = {}, False
-        u["until"] = time.ticks_add(time.ticks_ms(), GSV_EVERY * 1000)
+        st["svs_at"] = now
+        u["new"], u["open"], u["gsv_start"] = {}, False, None
+        u["until"] = time.ticks_add(now, GSV_EVERY * 1000)
         return
     if not u["open"]:
         if not (new or again or h is None and f[2] == "1"):
             return                       # (the rest of a round begun before)
-        u["open"] = True
+        u["open"], u["gsv_start"] = True, now
         if not again:
             u["head"] = (f[0], f[-1])
     sig = f[-1]                          # ("B", BDS B2I, is hex: no band)
@@ -891,6 +915,8 @@ def _uc_gsv(talker, f):
         k = g << 8 | n
         v = u["new"].get(k)
         if v is None:
+            if len(u["new"]) >= UC_SV_MAX:
+                continue
             v = u["new"][k] = [0, None, None, 0, 0]
         if cno > v[0]:                   # (a weaker or empty band later
             v[0] = cno                   # keeps it)
@@ -1346,6 +1372,7 @@ def _read_uart():
     At most RX_READS reads: a UART never empty (a flood, handlers slower than
     it) must not hold the loop, its feed() and the logging."""
     global _rx_n, _rx_s
+    _uc_sv_expire(time.ticks_ms())
     b = _rx
     left = RX_READS
     while left and uart.any():

@@ -496,15 +496,25 @@ uploads; points still waiting are not drawn. (A `.trk` written by older firmware
 went there when written, and is not added again.) A track
 uploaded after a newer one (held back, retried) lands later in the day
 file; the page puts the points in time order again. The newest 7 days are
-kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day). The
-history yields to the tracks: under 1 MB
-free (`HIST_RESERVE`) the oldest days go first (today's stays: by the clock's
-UTC day, not the newest name; a day more than one after the clock's, from a
-time that leapt ahead, gets no file and goes first; a day older than the 7
-kept, from a track uploaded days late, gets none either), also before a
-batch would be dropped on a full flash, and nothing is added under
-2 × `MIN_FREE`. A failed write (or a bug in the copy) costs only the
-drawing: it is counted (`hist_errs` in `/status.json`) and in the
+kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day).
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2a9e7a46f9ec2d968e784f22844c0b14291188469aa29f89803b5e2c988c0f35 -->
+
+When free flash falls below `HIST_RESERVE` (1 MB), or before a track
+batch would be dropped on a full flash, the oldest history days go first.
+With a GPS clock, a day more than one UTC day ahead gets no new file, and
+existing files beyond that bound go first if a day within the bound can be
+kept. Without GPS time, or if all files are beyond that bound, cleanup
+keeps the newest day on disk. NTP does not set the history date bound.
+Tracks uploaded days late do not create files older than the retention
+window. Nothing is added under 2 × `MIN_FREE`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+A failed write (or a bug in the copy) costs only the drawing:
+it is counted (`hist_errs` in `/status.json`) and in the
 diagnostic log as `track hist error`, the first and then one per 10
 minutes. An append cut short (the flash full mid-write) leaves no
 footer: the next one starts with 32 `0xC0` bytes and a newline
