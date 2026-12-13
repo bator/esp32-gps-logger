@@ -2484,7 +2484,7 @@ finally:
 # checksum) gets no day file, and under flash pressure a day after the
 # clock's goes first while today's stays (it was the other way round).
 _hf_dir = tempfile.mkdtemp()
-_hf_saved = (gl.HIST_DIR, gl.log["clock"], gl.free)
+_hf_saved = (gl.HIST_DIR, gl.log["clock"], gl.free, gl._ntp[0])
 gl.HIST_DIR = os.path.join(_hf_dir, "hist")
 os.mkdir(gl.HIST_DIR)
 try:
@@ -2500,6 +2500,21 @@ try:
     for n_ in ("20261113.trb", "20261125.trb"):
         with builtins.open(os.path.join(gl.HIST_DIR, n_), "wb") as f:
             f.write(b"x")
+    # Before a fix, a provisional clock behind the history must not
+    # change which days are reclaimed when there is room after one day.
+    _hf_gps = gl.log["clock"]
+    gl.log["clock"] = None
+    gl._ntp[0] = (gl._kb_time(b"20261113T120000Z", 0), gl._stamp())
+    gl.free = lambda: (0 if os.path.exists(gl.HIST_DIR + "/20261113.trb")
+                       else 10 ** 6)
+    gl._hist_trim(10 ** 6)
+    hf_provisional = sorted(os.listdir(gl.HIST_DIR))
+    check("HIST-NTP: trim in date order without treating newer days as future",
+          hf_provisional == ["20261115.trb", "20261125.trb"], repr(hf_provisional))
+    for n_ in ("20261113.trb", "20261125.trb"):
+        with builtins.open(os.path.join(gl.HIST_DIR, n_), "wb") as f:
+            f.write(b"x")
+    gl.log["clock"] = _hf_gps
     gl.free = lambda: 0                  # never enough: as far as it goes
     gl._hist_trim(10 ** 6)
     hf_trim = sorted(os.listdir(gl.HIST_DIR))
@@ -2520,5 +2535,5 @@ try:
     gl._hist_close(hf_w)
     hf_window = sorted(n_[:8] for n_ in os.listdir(gl.HIST_DIR))
 finally:
-    gl.HIST_DIR, gl.log["clock"], gl.free = _hf_saved
+    gl.HIST_DIR, gl.log["clock"], gl.free, gl._ntp[0] = _hf_saved
     shutil.rmtree(_hf_dir, ignore_errors=True)

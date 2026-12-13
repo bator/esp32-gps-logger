@@ -10,7 +10,7 @@ check("OTA-SEEN-EIO: /ota.seen unreadable (not absent) refuses the update, "
 # verified POST "expired")
 rg = []
 rg_saved = (list(gl._ntp), gl._rtc_set[0], gl._rtc_ntp[0], gl.st.get("valid"),
-            gl.log.get("clock"))
+            gl.log.get("clock"), RTC.datetime)
 try:
     gl.st["valid"] = False
     gl.log["clock"] = None
@@ -23,13 +23,34 @@ try:
     gl._rtc_sync(_clock[0])
     gl._rtc_sync(_clock[0])              # (the Anchor's again: nothing)
     rg.append(([t_[:3] for t_ in RTC.sets], gl._rtc_ntp[0]))
+
+    def rg_write_fails(self, t=None):
+        if t is not None:
+            raise OSError("RTC write failed")
+        return rg_saved[5](self)
+
+    gl.log["clock"] = None
+    gl._rtc_set[0] = False
+    gl._ntp[0] = (s1_ - 1, gl._stamp())  # even just within RTC_DRIFT
+    gl._rtc_sync(_clock[0])
+    gl.log["clock"] = (s1_, gl._stamp())
+    RTC.datetime = rg_write_fails
+    gl._rtc_sync(_clock[0])
+    rg.append(gl._rtc_ntp[0] is gl._ntp[0])
+    RTC.datetime = rg_saved[5]
+    gl._rtc_sync(_clock[0])
+    rg.append((RTC.dt[4:7], gl._rtc_ntp[0]))
 finally:
     gl._ntp[:] = rg_saved[0]
     gl._rtc_set[0], gl._rtc_ntp[0] = rg_saved[1], rg_saved[2]
     gl.st["valid"] = rg_saved[3]
     gl.log["clock"] = rg_saved[4]
+    RTC.datetime = rg_saved[5]
 check("RTC-GPS-OVER-NTP: a fix's Anchor corrects the clock an NTP answer set, "
-      "once", rg == [([(2029, 11, 15), (2026, 11, 16)], None)], repr(rg))
+      "once", rg[0] == ([(2029, 11, 15), (2026, 11, 16)], None), repr(rg))
+check("RTC-GPS-PROVENANCE: GPS replaces even a close NTP time, and a failed "
+      "write leaves NTP as the source", rg[1:] == [True, ((12, 0, 0), None)],
+      repr(rg))
 
 # ENV-KEY-GUESS: a key with bytes past ASCII is skipped; one that looks like
 # WEB_TOKEN or a WPA2 (without them, or with them in its letters' places) is

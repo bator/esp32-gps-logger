@@ -91,13 +91,15 @@ def _cause():
     except Exception:
         return None
 
-def _idle_woke():
+def _idle_woke(saved=False):
     """Whether RTC memory's line after the boot-fail count's is the idle
     sleep's mark ("idle", gps_battery._sl_go): read here, not through
-    gps_battery, as the import asks before it is bound. Never raises."""
+    gps_battery, as the import asks before it is bound. With saved, require
+    the mark for a fresh gap record from that sleep. Never raises."""
     try:
         m = machine.RTC().memory().split(b"\x00", 1)[0].split(b"\n", 1)
-        return len(m) == 2 and m[1].split()[:1] == [b"idle"]
+        return len(m) == 2 and (m[1] == b"idle saved" if saved
+                                else m[1].split()[:1] == [b"idle"])
     except Exception:
         return False
 
@@ -440,7 +442,7 @@ Pin(HELTEC_VBAT_CTL, Pin.OUT, value=1, hold=False)   # (the idle sleep held
 # its standby, the cold sleep 160 nA) are off through it. The start time and
 # place go into SLEEP_FILE (flash: a reset button's power-on may not keep RTC
 # memory); on the wake the gap gets an anchor point every SLEEP_GHOST s at
-# that place (a track file of its own), once a fix or NTP tells the time.
+# that place (a track file of its own), once a fix tells the time.
 SLEEP_AFTER = 3600                       # s of a stay to the sleep (.env
                                          # SLEEP_AFTER, 0 off: the button only)
 SLEEP_AFTER_MAX = 86400
@@ -457,12 +459,12 @@ SLEEP_GHOST_MAX = 7 * 86400              # s of the gap they fill at most (a
                                          # cell that died asleep, charged a
                                          # month later: not a month of points)
 SLEEP_CLOCK_WAIT = 900                   # s after the button's wake that the
-                                         # gap's end waits for a fix or NTP,
-                                         # then the board clock's (it ran on
+                                         # gap's end waits for a fix, then
+                                         # the GPS-set board clock's (it ran on
                                          # through the sleep on the RTC's slow
                                          # clock: minutes off a day, estimated).
                                          # A power-on's (the reset button) has
-                                         # no board clock: it waits for them
+                                         # no board clock: it waits for a fix
 SLEEP_FILE = "/sleep"                    # "<UTC s since 2020> <lat> <lon>
                                          # <board clock s or -1> <why>"
 HELTEC_USER = 0                          # the USER button (gps_tft.USER_PIN)
@@ -2313,12 +2315,12 @@ def _tail_nl(path, size):
                 pass
 
 def _hist_today():
-    """The last UTC day the history takes, YYYYMMDD: the clock's (GPS, else
-    NTP) and one more (a clock a second behind, a flipped date digit, an
-    NTP-only clock), or None. A line's time that leapt further ahead (a
+    """The last UTC day the history takes, YYYYMMDD: GPS's day and one more
+    (a clock a second behind or a flipped date digit), or None without GPS.
+    NTP must not decide which days can be deleted. A line that leapt ahead (a
     digit flipped past the checksum) must not make its day the newest: it
     would stay while today went under pressure."""
-    c = log["clock"] or _ntp[0]
+    c = log["clock"]
     return None if c is None else _stamp_s(_utc_s(c) + 86400)[1][:8]
 
 def _hist_names():
@@ -4802,8 +4804,8 @@ def _hold_unverified(now):
 
 _unv_said = [False]                      # _hold_unverified's line this boot
 
-_rtc_set = [False]                       # board clock set from the GPS once
-_rtc_ntp = [None]                        # the NTP answer that set it (None: a fix)
+_rtc_set = [False]                       # board clock set this boot
+_rtc_ntp = [None]                        # its NTP anchor (None: GPS if set)
 
 def _rtc_sync(now):
     """mbedTLS checks the server certificate's dates against the board
@@ -4816,12 +4818,12 @@ def _rtc_sync(now):
     with): once a boot, again only when it drifted more than RTC_DRIFT s.
     Seconds since 2020 (small ints)."""
     src = ""
+    ntp = None
     if has_fix(now):
         s = _fix_s()
         if s is None:
             return
         s += _age(now, st["pos_at"]) // 1000
-        _rtc_ntp[0] = None
     elif (log["clock"] or _ntp[0]) and (
             not _rtc_set[0]
             or _rtc_ntp[0] is not (None if log["clock"] else _ntp[0])):
@@ -4832,7 +4834,7 @@ def _rtc_sync(now):
         # for the whole run: NTP is not asked once a fix told the time)
         s = _utc_s(log["clock"] or _ntp[0])
         src = " gps" if log["clock"] else " ntp"
-        _rtc_ntp[0] = None if log["clock"] else _ntp[0]
+        ntp = None if log["clock"] else _ntp[0]
     else:
         return
     d = s // 86400
@@ -4841,11 +4843,13 @@ def _rtc_sync(now):
         return
     rtc = machine.RTC()
     try:
-        if _rtc_set[0]:
+        # A GPS fix must actually replace NTP's value before sleep can use it.
+        if _rtc_set[0] and not (ntp is None and _rtc_ntp[0] is not None):
             t = rtc.datetime()
             c = ((_days(t[0], t[1], t[2]) - EPOCH_DAYS) * 86400
                  + t[4] * 3600 + t[5] * 60 + t[6])
             if -RTC_DRIFT <= c - s <= RTC_DRIFT:
+                _rtc_ntp[0] = ntp
                 return
         r = s % 86400
         # weekday 0 = Monday; 2020-01-01 was a Wednesday
@@ -4854,6 +4858,7 @@ def _rtc_sync(now):
     except Exception as e:               # no RTC: the POST still goes
         print("rtc", repr(e))
         return
+    _rtc_ntp[0] = ntp
     if not _rtc_set[0]:
         _diag_write("clock set %s%s" % (_stamp_s(s)[0], src))
     _rtc_set[0] = True
@@ -8481,6 +8486,7 @@ def run():
         woke = _woke()
         idle = _idle_woke() and _cause() == getattr(
             machine, "DEEPSLEEP_RESET", -1)   # (_diag_boot takes the mark off)
+        idle_saved = idle and _idle_woke(saved=True)
         try:
             r = _bat._vb_rtc() if woke else None
             if r is None:                # (_vbat_boot's line: .env's then)
@@ -8511,7 +8517,7 @@ def run():
         _wf._min_move_env(env)
         _tft_env(env)
         _bat._sl_env(env)
-        _bat._sl_boot(idle)              # (a sleep's gap: its anchor points
+        _bat._sl_boot(idle, idle_saved)  # (a sleep's gap: its anchor points
                                          # once the time is known, sleep_tick)
         _tft_start()                     # (at its light: .env is read)
         ota_boot()
