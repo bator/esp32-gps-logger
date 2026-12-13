@@ -379,11 +379,21 @@ republish cut between the moves) it is published again.
 The manifest also carries its end, `expires` (90 days on, seconds since
 2020 UTC), under a second HMAC, `hmac2` (the first one stays the string
 older boards check, so they still take the manifest that updates them).
-A board of this build refuses a manifest without it, a forged one, and,
-once it knows the time, an expired one (`ota` state `expired`: publish
-again). So an older signed manifest, kept and served again by a spoofed
-server on the LAN, is good for 90 days at most, and the board refuses a
-build not newer than its own anyway. The board also keeps the newest
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:bbcbe934c92472d1771eb7a5fe373a25fc0abd7a61d496740bb476cbe7b6fa96 -->
+
+A board refuses a manifest without a signed expiry or with a bad
+signature. Before installing it needs GNSS time from this boot (`ota`
+state `waiting for GNSS time`); the last GNSS time advances with uptime.
+NTP and the board's RTC do not authorize installation. A manifest past its
+expiry is refused (`expired`: publish again). If the board cannot receive
+GNSS time, install the update over USB.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+The board also keeps the newest
 signed, fresh build it could install (`/ota.seen`): a build older than
 that is refused (`ota` state `superseded`; publish a newer one to go
 back, or `OTA_SEEN_RESET=1 ./deploy.sh` over USB to forget it; a

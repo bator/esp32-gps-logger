@@ -1397,6 +1397,7 @@ _ota_saved = (gl.esp32, gl.HTTP_GET, gl.OTA_URL, gl.OTA_KEY, gl.FW_BUILD,
               gl.FW_COMMIT, gl.OTA_PENDING, gl.OTA_BAD, gl.machine.reset,
               gl.DIAG, gl.OTA_TRIES, gl.OTA_PAGES)
 _ota_saved2 = (gl.OTA_MARK, gl.OTA_SHADOW, gl.OTA_DL)
+_ota_saved_clock = gl.log["clock"]
 gl.esp32 = _FakeEsp32
 gl.OTA_PENDING = os.path.join(_ota_dir, "ota.pending")
 gl.OTA_BAD = os.path.join(_ota_dir, "ota.bad")
@@ -1472,7 +1473,29 @@ try:
     # a newer signed build: written to the other slot, read back, the page
     # replaced, set to boot, pending noted, the board reset
     _ota_reset()
-    _serve(_manifest(200))
+    e = 1000000
+    _serve(_manifest(200, expires=e))
+    _ota_saved_ntp = gl._ntp[0]
+    fresh_states = []
+    try:
+        gl.log["clock"] = gl._ntp[0] = None
+        gl._ota_check()
+        fresh_states.append(gl.ota["state"])
+        gl._ntp[0] = (e - 10, gl._stamp())
+        gl._ota_check()
+        fresh_states.append(gl.ota["state"])
+        gl.log["clock"] = (e + 10, gl._stamp())
+        gl._ota_check()
+        fresh_states.append(gl.ota["state"])
+    finally:
+        gl._ntp[0] = _ota_saved_ntp
+    check("OTA-GNSS-TIME: no clock or NTP alone cannot authorize a signed "
+          "update; GNSS past expiry refuses it before writing or booting",
+          fresh_states == ["waiting for GNSS time", "waiting for GNSS time", "expired"]
+          and not any(_slots[1].mem) and not _ota_log
+          and not os.path.exists(gl.OTA_PENDING),
+          repr((fresh_states, _ota_log)))
+    _serve(_manifest(200, expires=e + 60))
     gl._ota_check()
     slot = _slots[1].mem
     page_p = os.path.join(_ota_dir, "web.html.gz")
@@ -2132,13 +2155,14 @@ try:
     gl.FW_BUILD, gl.FW_COMMIT = 100, "abc0100"
     _serve(_manifest(200))
     _ota_clk = (gl.log["clock"], gl._ntp[0])
-    gl.log["clock"] = gl._ntp[0] = None  # (no clock yet: held)
+    gl._ntp[0] = None
     pw = []
     for boot in range(5):
         gl.ota.update(state="idle", pend=None, failed=None, at=None)
         _reset_cause[0] = 1              # PWRON_RESET (a brownout too)
         gl.ota_boot()
         del _ota_log[:]
+        gl.log["clock"] = ((1000000, gl._stamp()) if boot < 2 else None)
         _clock[0] += gl.OTA_FIRST
         gl._ota_check()
         first = (gl.ota["state"], ("boot", "ota_1") in _ota_log)
@@ -2487,6 +2511,8 @@ try:
           one == (None, None) and both == ("http://ota.lan/m.json", b"k3y")
           and jd.get("fw") == gl.FW_COMMIT and "ota" in jd,
           repr((one, both, jd.get("fw"), jd.get("ota"))))
+
+    gl.log["clock"] = (1000000, gl._stamp())  # GNSS time before install tests
 
     # --- OTA review 5: external resets, Ctrl-C, a shadowing .mpy, the
     # health timeout, the probe's HMAC, diag injection, the HMAC compare,
@@ -3569,6 +3595,7 @@ finally:
     (gl.esp32, gl.HTTP_GET, gl.OTA_URL, gl.OTA_KEY, gl.FW_BUILD,
      gl.FW_COMMIT, gl.OTA_PENDING, gl.OTA_BAD, gl.machine.reset,
      gl.DIAG, gl.OTA_TRIES, gl.OTA_PAGES) = _ota_saved
+    gl.log["clock"] = _ota_saved_clock
     for _n, _v in zip(("OTA_MARK", "OTA_SHADOW", "OTA_DL"), _ota_saved2):
         if _v is None:
             if hasattr(gl, _n):

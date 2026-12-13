@@ -263,6 +263,7 @@ def ram_reset():
     gl.ota.clear()
     gl.ota.update(at=None, state="idle", boot_at=gl._stamp(), pend=None, pend_at=None, wifi_seen=False)
     gl.log_reset()
+    gl.log["clock"] = (1000000, gl._stamp())  # GNSS time before OTA checks
     gl._wf.wifi_reset()
 
 def one_boot(cause):
