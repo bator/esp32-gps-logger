@@ -2307,6 +2307,47 @@ finally:
 check("DNS-SAMEIP: a reconnect with the same IP keeps the network's mark, a new IP drops "
       "only its own", _ds_same == ["hot", "other"] and _ds_new == ["other"],
       repr((_ds_same, _ds_new)))
+
+# RAW-NETWORK-STATE: profiles that share a display name must not share
+# upload, DNS, or NTP state; the raw SSID is the network identity.
+_rn_saved = (hl._wf.wifi["ssid"], hl._wf.wifi.get("ssid_key"),
+             list(hl._wf.wifi["nets"]), dict(hl._dns_bad),
+             hl.up.get("err_ssid"), hl.up.get("backoff"), list(hl._ntp_net))
+try:
+    hl._wf.wifi["nets"] = [
+        {"ssid": "cafe", "raw": b"caf\xe9"},
+        {"ssid": "cafe", "raw": b"caf\xc3\xa9"},
+    ]
+    hl._wf.wifi.update(ssid="cafe", ssid_key=b"caf\xe9")
+    _rn_a = hl._wf._network_key()
+    hl._wf.wifi["ssid_key"] = b"caf\xc3\xa9"
+    _rn_b = hl._wf._network_key()
+    hl._dns_bad.clear()
+    hl._dns_bad[_rn_a] = (hl._stamp(), "192.168.1.8")
+    hl.up.update(err_ssid=_rn_a, backoff=hl.BACKOFF_MAX,
+                 state="err net")
+    hl._up_net_new(_rn_b)
+    _rn_up_foreign = (hl.up["err_ssid"], hl.up["backoff"])
+    hl._up_net_new(_rn_a)
+    _rn_up_same = (hl.up["err_ssid"], hl.up["backoff"])
+    hl._ntp_net[0] = _rn_a
+    _rn_ntp_foreign = hl._ntp_net[0] != _rn_b
+    _rn_dns_separate = _rn_a in hl._dns_bad and _rn_b not in hl._dns_bad
+finally:
+    hl._wf.wifi["ssid"], hl._wf.wifi["ssid_key"] = _rn_saved[0], _rn_saved[1]
+    hl._wf.wifi["nets"] = _rn_saved[2]
+    hl._dns_bad.clear()
+    hl._dns_bad.update(_rn_saved[3])
+    hl.up["err_ssid"], hl.up["backoff"] = _rn_saved[4], _rn_saved[5]
+    hl._ntp_net[:] = _rn_saved[6]
+check("RAW-NETWORK-STATE: the same display name keeps raw-SSID keys separate "
+      "for DNS, upload backoff, and NTP",
+      _rn_a != _rn_b
+      and _rn_up_foreign == (None, hl.BACKOFF_START)
+      and _rn_up_same == (None, hl.BACKOFF_START)
+      and _rn_ntp_foreign and _rn_dns_separate,
+      repr((_rn_a, _rn_b, _rn_up_foreign, _rn_up_same,
+            _rn_ntp_foreign, _rn_dns_separate)))
 # WIFI-LOST-MEM: a MemoryError formatting "wifi lost" left the drop half
 # recorded: no sleep_home, so a home stay through a router restart read as
 # away (anchor points at home) for the whole outage

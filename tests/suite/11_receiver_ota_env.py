@@ -2345,7 +2345,7 @@ check("NTP-FLOOR: an NTP answer before the newest signed build seen is None; "
       "asks again",
       nf == [None, True, None, True]
       and 'if _post_phase[0] == "tls":\n            _ntp_doubt()' in _nf_src
-      and 'elif L._ntp_net[0] != wifi["ssid"]:'
+      and 'elif L._ntp_net[0] != _network_key():'
       in _slurp(os.path.join(ROOT, "gps_wifi.py")), repr(nf))
 
 # HIST-DONE-MEM: a MemoryError at the commit, then an OSError: the batch's

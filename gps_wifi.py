@@ -25,6 +25,30 @@ def _ssid_b(n):
     raw = n.get("raw")
     return raw if raw is not None else n["ssid"].encode()
 
+def _network_key():
+    """The raw SSID key used for network-scoped state."""
+    key = wifi.get("ssid_key")
+    ssid = wifi.get("ssid")
+    if ssid is not None:
+        matches = []
+        for net in wifi.get("nets", []):
+            if net["ssid"] == ssid:
+                matches.append(_ssid_b(net))
+        if len(matches) == 1:
+            return matches[0]
+        if key is not None and key in matches:
+            return key
+    if isinstance(ssid, bytes):
+        return ssid
+    if key is not None and ssid:
+        for encoding in ("utf-8", "latin-1"):
+            try:
+                if key.decode(encoding) == ssid:
+                    return key
+            except (AttributeError, UnicodeDecodeError):
+                pass
+    return ssid if ssid else b""
+
 wifi = {}
 
 def wifi_reset():
@@ -701,9 +725,9 @@ def _wifi_got_ip(w):
         wifi["ip"] = w.ifconfig()[0]
     except L.WLAN_ERR:
         wifi["ip"] = None
-    bad = L._dns_bad.get(wifi["ssid"])     # a new IP: its resolver asked again
+    bad = L._dns_bad.get(_network_key())  # a new IP: its resolver asked again
     if bad is not None and bad[1] != wifi["ip"]:   # (a reconnect with the
-        L._dns_bad.pop(wifi["ssid"], None)           # same one: not, a flaky
+        L._dns_bad.pop(_network_key(), None)        # same one: not, a flaky
                                                    # link blocked 7 s each)
     wifi["rssi"] = _rssi(w)
     net = _net(wifi["ssid_key"])
@@ -737,12 +761,12 @@ def _wifi_got_ip(w):
     wifi["seen_wait"] = L.SEEN_WAIT
     if wifi["home"]:
         wifi["roam_backoff"] = L.ROAM_CHECK
-    L._up_net_new(wifi["ssid"])
+    L._up_net_new(_network_key())
     if L._ntp[0] is None:
         # no answer yet: a backoff grown on a network without internet
         # does not carry over to this one (up to an hour of "--:--")
         L._ntp[1], L._ntp[2] = None, L.NTP_RETRY // 2
-    elif L._ntp_net[0] != wifi["ssid"]:
+    elif L._ntp_net[0] != _network_key():
         # another network: asked again (an answer taken on a foreign one
         # may be a lie; the newer one corrects the board clock, _rtc_sync)
         L._ntp[1], L._ntp[2] = None, L.NTP_RETRY // 2
