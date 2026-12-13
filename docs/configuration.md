@@ -47,6 +47,10 @@ Constants at the top of `gps_logger.py`; most never need changing.
 
 ## Stays
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:14a0c74d017db55c18a83fbc2edf0d2058ab934b60de5d6853cdd433eff8cfbd -->
+
 | Constant | Default | Meaning |
 |----------|---------|---------|
 | `STILL_WINDOW` / `STILL_MIN_FIXES` | 60 s / 10 | Centroid window and the usable fixes it needs |
@@ -59,7 +63,7 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STILL_HEARTBEAT` | 5 min | Anchor point interval away from home |
 | `HOME_HEARTBEAT` | 0 (off) | Anchor point interval at home (`.env` `HOME_HEARTBEAT`, 600–86400 s) |
 | `STILL_FILE` | 30 min | Age at which an away stay's file is closed on WiFi |
-| `STILL_HOME_HOLD` | 60 s | Wait after a refused home departure |
+| `STILL_HOME_HOLD` | 60 s | Maximum time a current protected home link can hold a GNSS departure |
 | `STILL_GAP` | 30 s | Time without a usable fix that counts as a gap |
 | `STILL_HOME_FIX` | 5 min | An away stay whose last usable fix is younger when the home WiFi is up (no fix for `STILL_GAP`) becomes a home stay; older, it ends |
 | `HOME_POS_NEAR` / `HOME_POS_MAX` / `HOME_POS_FILE` | 300 m / 4 / `/home_pos` | ... and only when its anchor is this close to a home position learned from a home stay on the home network that is up (with none learned on it yet the flip is unconfirmed: no home veto until a usable fix within `STILL_EXIT`); how many are kept over all home networks, the last proven first; the file that keeps them across reboots ("lat lon ssid", the SSID in hex) |
@@ -70,7 +74,13 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `STAY_WIFI` / `STAY_WIFI_LEARN` / `STAY_WIFI_MAX` | on / 3 / 16 | Away stay ends when its access points are gone: on, scans that learn them, how many kept |
 | `STAY_WIFI_MISS` / `STAY_WIFI_GONE` | 6 / 60 s | Scans in a row without any of them, and the least time they span |
 
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## WiFi
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e28831dec76cd885eca890c55757b8ee697e9a1a7d2bb0e5ff3cf36f859c2837 -->
 
 | Constant | Default | Meaning |
 |----------|---------|---------|
@@ -86,8 +96,10 @@ Constants at the top of `gps_logger.py`; most never need changing.
 | `SEEN_MIN_RSSI` | −85 dBm | With `WEB`, a home a keep-alive scan sees at least this strong starts a round while the radio sleeps; also home range on the home link and in the scan while the radio sleeps after it |
 | `UNLISTED_EVERY` | 4 | A network a good scan did not list is tried every Nth round (hidden ones also whenever the scan shows an empty-SSID AP) |
 | `WEB_SEARCH` | 30 min | With `WEB` and no keep-alive scan that can see home (none, or a hidden home not learned yet), failed rounds keep searching this long before sleeping |
-| `BLANK_BAD_HOLD` / `HOME_AP_MAX` / `LEARN_RSSI` | 1 h / 4 / 8 dB | Hidden home: a blank AP whose try failed is skipped; learned BSSIDs kept; RSSI match for learning |
-| `HOME_AP_MISS` / `HOME_APS_FILE` | 5 / `/home_aps` | Hidden-home connects through other BSSIDs before an unseen learned one is dropped; the file that keeps them across reboots |
+| `BLANK_BAD_HOLD` | 1 h | Hidden home: how long to skip a blank AP whose try failed |
+| `HOME_AP_MAX` / `HOME_APS_FILE` | 4 / `/home_aps` | Maximum number of legacy hidden AP hints read for reconnects and the file they come from |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Upload
 

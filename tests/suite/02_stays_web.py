@@ -3492,35 +3492,86 @@ try:
           "early=%s beats=%d" % (early if entered is not None else None,
                                  beats_now()))
 
-    # VETO: a departure from a home stay while the home WiFi is in range is
-    # a GPS jump (measured: a 194 m multipath jump ended a home stay)
-    def jump_away(n, start=160.0, step=3.0):
-        for i in range(n):
-            sv_fix(start + i * step, 0)
-            gl._wf.wifi_tick()
+    # A scan can request a round, but a reply must have passed Wi-Fi
+    # authentication before it can hold a GNSS departure.
+    veto_rng, veto_sec = rnd.getstate(), rv_sec[0]
+    secure_env = rv_env.replace("WPA2=h\n", "WPA2=test-home-key\n")
+    for hidden, known in ((False, False), (True, False), (True, True)):
+        sv_reset()
+        bssid = b"\x08" * 6
+        env = secure_env + ("SSID_HIDDEN=1\n" if hidden else "")
+        aps = [("" if hidden else "home", -40, bssid)]
+        w, calls, out = rv_start_wifi(env, aps, ["home"])
+        both(150)
+        if known:
+            gl._wf.wifi["home_aps"] = [bssid]
+        slept = sv_active() and gl.log["still"]["home"] and gl._wf.wifi["state"] == "sleep"
+        WLAN.scan_aps, WLAN.ok = aps, set()
+        for i in range(1, 120):
+            sv_fix(i * 5.5, 0, 20.0)
+            if not sv_active():
+                break
+        line_m = [sv_m(line) for line in sv_lines() if sv_m_ok(line)]
+        check("VETO: scan only (%r, %r) wakes Wi-Fi without delaying departure"
+              % (hidden, known), slept and not sv_active() and i < 40
+              and gl._wf.wifi["wake"] and any(3 < m < 30 for m in line_m),
+              repr((slept, i, gl._wf.wifi["wake"], line_m[:4])))
 
-    sv_reset()
-    w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
-    both(150)
-    check("VETO: setup - home stay, radio asleep",
-          sv_active() and gl.log["still"]["home"]
-          and gl._wf.wifi["state"] == "sleep")
-    n_before = len(sv_lines())
-    jump_away(12)
-    both(30)
-    check("VETO: a receding jump with home in range keeps the stay",
-          sv_active() and len(sv_lines()) == n_before
-          and gl.log["still"].get("veto_at") is not None
-          and not wl().active(),
-          "active=%s new=%d radio=%s" % (sv_active(), len(sv_lines()) - n_before,
-                                         wl().active()))
-    WLAN.scan_aps = [("home", -88)]
-    _clock[0] += gl.STILL_HOME_HOLD
-    for i in range(1, 41):
-        sv_fix(i * 5.5, 0, 20.0)
-        gl._wf.wifi_tick()
-    check("VETO: with home out of range (-88 dBm) the departure goes",
-          not sv_active() and len(sv_lines()) > n_before)
+    def protected_stay():
+        sv_reset()
+        rv_start_wifi(secure_env, [("home", -78)], ["home"])
+        for _ in range(150):
+            sv_fix(0, 0, 0.0)             # no wifi_tick: keep the link awake
+        return gl.log["still"]
+
+    sl_v = protected_stay()
+    for i in range(12):
+        sv_fix(160 + i * 5, 0)
+    before = sl_v["veto_at"]
+    sv_fix(0, 0)
+    check("VETO: the protected home link filters a transient jump",
+          before is not None and sv_active() and sl_v["veto_at"] is None)
+
+    for ring_limit in (False, True):
+        sl_v = protected_stay()
+        first_veto = None
+        for i in range(1, 130):
+            sv_fix(i * 2.2 if ring_limit else 155 + i * 5, 0, 20.0)
+            if first_veto is None:
+                first_veto = sl_v["veto_at"]
+            if not sv_active():
+                break
+        line_m = [sv_m(line) for line in sv_lines() if sv_m_ok(line)]
+        elapsed = gl._stamp() - first_veto if first_veto is not None else -1
+        check("VETO: sustained movement ends the stay at the %s limit"
+              % ("buffer" if ring_limit else "time"),
+              not sv_active() and sl_v["veto_at"] == first_veto
+              and 0 <= elapsed <= gl.STILL_HOME_HOLD // 1000
+              and (sl_v["rn"] == gl.STILL_DEP_MAX and sl_v["ri"] == 0
+                   and elapsed < gl.STILL_HOME_HOLD // 1000
+                   and any(2 < m < 30 for m in line_m) if ring_limit
+                   else elapsed == gl.STILL_HOME_HOLD // 1000),
+              repr((i, elapsed, sl_v["rn"], sl_v["ri"], line_m[:4])))
+
+    sl_v = protected_stay()
+    _clock[0] += gl.STILL_GAP + 1000
+    sv_fix(gl.STILL_GAP_JUMP + 20, 0, 0.0)
+    held_gap = sv_active() and sl_v["veto_at"] is not None
+    for _ in range(gl.STILL_HOME_HOLD // gl.SAMPLE + 1):
+        sv_fix(gl.STILL_GAP_JUMP + 20, 0, 0.0)
+        if not sv_active():
+            break
+    check("VETO: confirmed displacement after a fix gap has the same deadline",
+          held_gap and not sv_active() and len(sv_lines()) > 0)
+
+    sl_v = protected_stay()
+    for i in range(12):
+        sv_fix(160 + i * 5, 0)
+    wl().disconnect()                     # application hasn't polled the drop
+    sv_fix(225, 0)
+    check("VETO: a stale connected flag cannot extend a hold",
+          sl_v["veto_at"] is not None and not sv_active())
+
     sv_reset()
     w, calls, out = rv_start_wifi(rv_env, [], [])  # nothing in range: away
     both(150)
@@ -3535,9 +3586,7 @@ try:
     gl.log["still"]["home"] = True
     check("VETO: no WLAN (tests, no .env) -> no veto",
           gl._wf.home_in_range() is None)
-    # connected home with an unreadable RSSI: a scan decides, not a veto
-    sv_reset()
-    w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
+    sl_v = protected_stay()
     real_status = WLAN.status
 
     def no_rssi(self, arg=None):
@@ -3546,15 +3595,18 @@ try:
         return real_status(self, arg)
     WLAN.status = no_rssi
     try:
-        WLAN.scan_aps = [("home", -90)]
-        weak = gl._wf.home_in_range()
         WLAN.scan_aps = [("home", -40)]
-        strong = gl._wf.home_in_range()
+        check("VETO: unknown associated RSSI cannot fall back to scans",
+              gl._wf.home_in_range() is True
+              and not gl._wf._home_veto(_clock[0], sl_v))
     finally:
         WLAN.status = real_status
-    check("VETO: unknown RSSI while connected -> a scan decides",
-          gl._wf.wifi["state"] == "connected" and weak is False and strong is True,
-          "weak=%s strong=%s" % (weak, strong))
+    gl._wf.wifi["nets"][0]["pw"] = ""
+    check("VETO: an open home link cannot hold a departure",
+          not gl._wf._home_veto(_clock[0], sl_v))
+
+    rnd.setstate(veto_rng)
+    rv_sec[0] = veto_sec                   # keep later fixtures within their day
 
     # PB_KEEPALIVE: with the radio asleep, one scan every PB_KEEPALIVE ms keeps a
     # power bank from switching off; none while the radio is on anyway
