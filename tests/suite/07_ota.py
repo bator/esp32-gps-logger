@@ -1322,11 +1322,11 @@ gl._wf.wifi["nets"] = [{"ssid": "home", "pw": "x", "home": True,
 gl._wf.wifi.update(wlan=_GoneW(), state="connected", ssid="home", home=True,
                rssi=-61, last_check=gl._stamp())
 gl._wf.wifi_tick()
-gl._wf._mark_failed("home", "status 202 after 7000 ms")
+gl._wf._mark_failed(b"home", "status 202 after 7000 ms")
 _clock[0] += 1000
-gl._wf._mark_failed("home", "status 202 after 7000 ms")
+gl._wf._mark_failed(b"home", "status 202 after 7000 ms")
 _clock[0] += gl.WIFI_DIAG_GAP
-gl._wf._mark_failed("home", "status 201 after 300 ms")
+gl._wf._mark_failed(b"home", "status 201 after 300 ms")
 _clock[0] += 125000
 gl._wf._wifi_got_ip(_BackW())
 wd = [l for l in diag_lines() if l.startswith("wifi ")]

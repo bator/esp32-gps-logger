@@ -14,6 +14,10 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 
 **Serial console** (115200 baud) lines worth knowing:
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:36bef81489bf270a66201bea2a4454e62aba922503d3ff3b28ae9660f075d9fc -->
+
 | Line | Meaning |
 |------|---------|
 | `gps setup ok` / `no ack` / `again` | 5 Hz setup answered, not answered, or sent again |
@@ -28,7 +32,7 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `wifi sleep [home]` | Radio off, everything uploaded (`home`: during a home stay) |
 | `upload <file> <n> <ok> <http> <mem>` | One POST; `mem` is the free Python heap in bytes (`gc.mem_free()` without the largest IDF block) |
 | `stay home\|away kept N out M` | A stay began; N points of the way in were kept, M of a way out already begun |
-| `stay moved D m` / `stay kept: home in range` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure refused; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
+| `stay moved D m` / `stay kept: home link up` / `stay end recede\|gap\|wifi far D` | Anchor moved D m; a home departure briefly held; the stay ended D m out, and how (receding, after a fix gap, its access points gone) |
 | `stay drift dropped N lines at home` | At home (the last fix taken there too), 10 minutes without a fix, or the battery cutoff's sleep: the N lines a stay being proven held within 50 m of where the fix was lost (the last fix) were drift, not written |
 | `stay end: home without a fix[, N m from home]` | An away stay ended at home without a usable fix for 30 s: its last one over 5 minutes old (`STILL_HOME_FIX`: the way home had none), or younger but its anchor more than 300 m (`HOME_POS_NEAR`) from the nearest home position learned on the home network that is up (the stay was not at home). `N m from home`: that distance, whenever a home position is learned on that network. A second home on the same SSID (or the router moved) is told apart by its SSID alone, so its stays end so too until one there is proven with a fix on its link |
 | `stay home: wifi, the fix lost at the door[, unconfirmed]` | An away stay became a home stay: the home WiFi came up without a usable fix for 30 s, its last fix under 5 minutes old (lost going in) and its anchor within 300 m of a home position learned on that network. `unconfirmed`: no home position learned on it yet (a new board, a place never reached with a fix on its network, `/home_pos` lost); until a usable fix within 150 m (`STILL_EXIT`) confirms it, the home WiFi does not veto a departure, which needs what an away stay's does (back after the fix gap: one fix past 1 km, 10 within 50 m of the first out there over a minute, or a run that keeps receding; a single fix past 150 m is none) |
@@ -38,6 +42,8 @@ and shows the route and its state on the display (see [Hardware](hardware.md#har
 | `status temp … hz … used … gpsloops … hdop … points … sent … wifi … pulses … mem … idf … heap …` | Every 10 minutes: chip temperature (the ESP die, not the GPS), fixes in the last second, satellites, GPS reset-loop warnings so far, then what the diag line ends with: HDOP, points, uploads, WiFi state, keep-alive pulses so far, free heap, IDF heap free/largest block (KB), Python heap size (KB) |
 | `wifi off until upload retry N s` | Uploads back off for N s (server down, 401): the radio sleeps until then |
 | `cpu freq N …` | The board refused that CPU clock; it runs at the firmware default |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Boot bypass
 
@@ -490,15 +496,25 @@ uploads; points still waiting are not drawn. (A `.trk` written by older firmware
 went there when written, and is not added again.) A track
 uploaded after a newer one (held back, retried) lands later in the day
 file; the page puts the points in time order again. The newest 7 days are
-kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day). The
-history yields to the tracks: under 1 MB
-free (`HIST_RESERVE`) the oldest days go first (today's stays: by the clock's
-UTC day, not the newest name; a day more than one after the clock's, from a
-time that leapt ahead, gets no file and goes first; a day older than the 7
-kept, from a track uploaded days late, gets none either), also before a
-batch would be dropped on a full flash, and nothing is added under
-2 × `MIN_FREE`. A failed write (or a bug in the copy) costs only the
-drawing: it is counted (`hist_errs` in `/status.json`) and in the
+kept (`HIST_DAYS`; a day written both as text and as `.trb` is one day).
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2a9e7a46f9ec2d968e784f22844c0b14291188469aa29f89803b5e2c988c0f35 -->
+
+When free flash falls below `HIST_RESERVE` (1 MB), or before a track
+batch would be dropped on a full flash, the oldest history days go first.
+With a GPS clock, a day more than one UTC day ahead gets no new file, and
+existing files beyond that bound go first if a day within the bound can be
+kept. Without GPS time, or if all files are beyond that bound, cleanup
+keeps the newest day on disk. NTP does not set the history date bound.
+Tracks uploaded days late do not create files older than the retention
+window. Nothing is added under 2 × `MIN_FREE`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+A failed write (or a bug in the copy) costs only the drawing:
+it is counted (`hist_errs` in `/status.json`) and in the
 diagnostic log as `track hist error`, the first and then one per 10
 minutes. An append cut short (the flash full mid-write) leaves no
 footer: the next one starts with 32 `0xC0` bytes and a newline

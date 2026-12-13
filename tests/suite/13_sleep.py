@@ -437,3 +437,29 @@ finally:
     gl.log_reset()
     gl._wf.wifi_reset()
     shutil.rmtree(_sl_dir, ignore_errors=True)
+
+# An untrusted clock does not classify history dates. Under storage pressure,
+# even a GPS bound that predates every file must leave a day on disk.
+with tempfile.TemporaryDirectory() as _ht_dir:
+    _ht_saved = gl.HIST_DIR, gl.free, gl.log["clock"], gl._ntp[0]
+    _ht_names = ["20261113.trb", "20261114.trk", "20261115.trb", "20261115.trk"]
+    _ht_early = (gl._kb_time(b"20261101T120000Z", 0), gl._stamp())
+    try:
+        gl.HIST_DIR = _ht_dir
+        gl.log["clock"], gl._ntp[0] = None, _ht_early
+        _ht_left = []
+        for _ht_gps, _ht_want in ((None, 1), (None, 10), (_ht_early, 10)):
+            gl.log["clock"] = _ht_gps
+            gl.free = lambda: len(_ht_names) - len(os.listdir(_ht_dir))
+            for _ht_name in _ht_names:
+                with builtins.open(os.path.join(_ht_dir, _ht_name), "wb") as _ht_f:
+                    _ht_f.write(b"x")
+            gl._hist_trim(_ht_want)
+            _ht_left.append(sorted(os.listdir(_ht_dir)))
+        check("HIST-KEEP-DAY: NTP-only cleanup stops once there is room; "
+              "if space is still short, both formats of the newest day "
+              "stay even when all files are beyond the GPS bound",
+              _ht_left == [_ht_names[1:], _ht_names[2:], _ht_names[2:]],
+              repr(_ht_left))
+    finally:
+        gl.HIST_DIR, gl.free, gl.log["clock"], gl._ntp[0] = _ht_saved

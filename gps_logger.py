@@ -542,7 +542,7 @@ STILL_MOVE_HITS = 3                      # matching window pairs that move
                                          # the anchor (a two-window multipath
                                          # shift moved it twice in 2 h)
 STILL_HOME_HOLD = 60000                  # ms a departure from home waits
-                                         # after the home WiFi was in range
+                                         # while the protected home link is up
 STILL_GAP = 30000                        # ms without a usable fix that counts
                                          # as a gap (the device may have moved)
 STILL_HOME_FIX = 300000                  # ms: an away stay whose last usable
@@ -640,15 +640,8 @@ WIFI_DIAG_GAP = 300000                   # ms between diag lines of one kind
                                          # counted into the next one
 BLANK_BAD_HOLD = 3600000                 # ms a blank AP whose hidden-home
                                          # try failed is not tried again
-HOME_AP_MAX = 4                          # BSSIDs of the hidden home learned
-                                         # while connected to it (kept in
-                                         # HOME_APS_FILE across reboots)
-HOME_AP_MISS = 5                         # hidden-home connects through other
-                                         # BSSIDs before an unseen one is
-                                         # dropped (a wrong one cannot stick)
-HOME_APS_FILE = "/home_aps"              # learned BSSIDs, hex, one per line
-LEARN_RSSI = 8                           # dB: the one blank AP on the link's
-                                         # channel this close to its RSSI
+HOME_AP_MAX = 4                          # limit on legacy reconnect hints
+HOME_APS_FILE = "/home_aps"              # legacy BSSID hints, hex, one per line
 UNLISTED_EVERY = 4                       # rounds: a network a good scan did
                                          # not list is tried every Nth round
 WEB_SEARCH = 1800000                     # ms: WEB on and no scan keep-alive:
@@ -2332,7 +2325,8 @@ def _hist_names():
 
 def _hist_trim(want):
     """Older days go, a day at a time (its .trb and .trk both; the newest
-    day, today's, stays) until want bytes are free: the day history yields
+    day within the GPS bound, or the newest on disk if none qualify, stays)
+    until want bytes are free: the day history yields
     to the tracks. -> free bytes, or None."""
     room = free()
     try:
@@ -2340,10 +2334,11 @@ def _hist_trim(want):
     except OSError:
         return room
     t = _hist_today()
-    if t is not None and room is not None and room < want:
-        for n in [n for n in days if n[:8] > t]:   # (after the clock's day
-            _rm(HIST_DIR + "/" + n)                # first: a time that leapt)
-        days = [n for n in days if n[:8] <= t]
+    if (t is not None and room is not None and room < want
+            and days and days[0][:8] <= t < days[-1][:8]):
+        # Only discard future days if at least one day falls within the bound.
+        while days[-1][:8] > t:
+            _rm(HIST_DIR + "/" + days.pop())
         room = free()
     while room is not None and room < want and days and days[0][:8] != days[-1][:8]:
         d = days[0][:8]
@@ -2708,7 +2703,7 @@ def _still_beat(now):
         la = sl["last_at"]
         if not sl["home"] and (la is None
                                or _age_s(la) >= STILL_GAP // 1000):
-            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid"] or "")
+            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid_key"])
             if (la is not None and _age_s(la) < STILL_HOME_FIX // 1000
                     and (m is None or m <= HOME_POS_NEAR)):
                 # the fix lost going in, the home WiFi up a minute later
@@ -3128,6 +3123,7 @@ def _still_active(now, pos, fx=None):
     sl = log["still"]
     a = sl["anchor"]
     d = _dist(a[0], a[1], pos[0], pos[1])
+    held = sl["veto_at"] is not None      # departure already confirmed by GNSS
     gap = sl["last_at"] is not None and _age_s(sl["last_at"]) > STILL_GAP // 1000
     if d > STILL_EXIT and (gap or sl["gap_at"] is not None):
         # Back after a fix gap out past STILL_EXIT (a metro or a garage,
@@ -3151,7 +3147,7 @@ def _still_active(now, pos, fx=None):
         elif d + STILL_TOL >= sl["last_d"]:
             sl["gap_n"] += 1
         _ring_add(sl, now, pos, d, fx)
-        if _still_recede(sl, d) or d > STILL_GAP_JUMP or (
+        if _still_recede(sl, d) or held or d > STILL_GAP_JUMP or (
                 sl["gap_n"] >= STILL_MIN_FIXES
                 and _age_s(sl["gap_at"]) >= STILL_GAP_STAY // 1000):
             if not (sl["home"] and not sl["door"]
@@ -3159,16 +3155,13 @@ def _still_active(now, pos, fx=None):
                 sl["far_d"] = d          # (for the "stay end" line)
                 _still_leave(fx=fx, why="gap")
                 return
-            sl.update(gap_ref=pos, gap_at=_stamp(), gap_n=1, far_n=0, far_d=0,
-                      far_slow=0)
-    elif d > STILL_EXIT and d + STILL_TOL >= sl["far_d"]:
+    elif d > STILL_EXIT and d + STILL_TOL >= (sl["last_d"] if held else sl["far_d"]):
         _ring_add(sl, now, pos, d, fx)
-        if _still_recede(sl, d):
+        if _still_recede(sl, d) or held:
             if not (sl["home"] and not sl["door"]
                     and _wf._home_veto(now, sl, fx)):
                 _still_leave(fx=fx)
                 return
-            sl["far_n"], sl["far_d"], sl["far_slow"] = 0, 0, 0
     else:
         sl["far_n"], sl["far_d"], sl["far_slow"] = 0, 0, 0
         sl.update(gap_n=0, gap_at=None, gap_ref=None)
@@ -3217,6 +3210,7 @@ def _still_active(now, pos, fx=None):
     if d > STILL_NEAR:
         sl["far_at"] = _stamp()
     if d <= STILL_EXIT:
+        sl["veto_at"] = None
         sl["door"] = False               # (a flip without a fix: at home)
     home = bool(_wf.at_home())
     if home != sl["home"]:
@@ -4794,7 +4788,7 @@ def _hold_unverified(now):
     network is a new one (err_ssid, _up_net_new): the tracks are due there
     at once."""
     up["state"] = "err unverified"
-    up["err_ssid"] = _wf.wifi["ssid"]
+    up["err_ssid"] = _wf._network_key()
     _schedule(now, BACKOFF_MAX)
     if not _unv_said[0]:                 # (once a boot: the tracks wait for
         _unv_said[0] = True              # good, a board updated over the air
@@ -4949,7 +4943,7 @@ def _resolve(host, port, kind=None):
     the same range) is never used."""
     if kind is None:
         kind = socket.SOCK_STREAM
-    net = _wf.wifi["ssid"]
+    net = _wf._network_key()
     key = (host, port, kind, net)
     bad = _dns_bad.get(net)
     if bad is not None and _recent_s(bad[0], DNS_RETRY):
@@ -5595,7 +5589,7 @@ def upload_tick():
         _schedule(now, retry if retry else AUTH_BACKOFF)
     else:
         _up_err("err " + ("net" if code is None else str(code)))
-        up["err_ssid"] = _wf.wifi["ssid"]        # (_up_net_new: a new network)
+        up["err_ssid"] = _wf._network_key()      # (_up_net_new: a new network)
         _schedule(now, retry)
         if code is not None and len(files) > 1:
             # the same batch answered so SRV_ERR_MAX times in a row (a 5xx
@@ -8289,7 +8283,7 @@ def ntp_tick(now):
                                                           NTP_RETRY_MAX)
         return
     n[0], n[2] = (t, _stamp()), NTP_AGAIN
-    _ntp_net[0] = _wf.wifi["ssid"]
+    _ntp_net[0] = _wf._network_key()
     _tft_t[0] = None                     # the clock and the route's day now,
     _Rt.drawn = None                     # not on the next TFT_STATE / ROUTE_DRAW
     _diag_write("clock ntp %s" % _stamp_s(t)[0])

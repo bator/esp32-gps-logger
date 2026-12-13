@@ -21,16 +21,40 @@ def _open(path, mode):
     return getattr(L, "open", open)(path, mode)
 
 def _ssid_b(n):
-    """A configured network's SSID as the radio sees it (bytes)."""
-    r = n.get("raw")
-    return r if r is not None else n["ssid"].encode()
+    """The original SSID bytes, unlike the potentially ambiguous display name."""
+    raw = n.get("raw")
+    return raw if raw is not None else n["ssid"].encode()
+
+def _network_key():
+    """The raw SSID key used for network-scoped state."""
+    key = wifi.get("ssid_key")
+    ssid = wifi.get("ssid")
+    if ssid is not None:
+        matches = []
+        for net in wifi.get("nets", []):
+            if net["ssid"] == ssid:
+                matches.append(_ssid_b(net))
+        if len(matches) == 1:
+            return matches[0]
+        if key is not None and key in matches:
+            return key
+    if isinstance(ssid, bytes):
+        return ssid
+    if key is not None and ssid:
+        for encoding in ("utf-8", "latin-1"):
+            try:
+                if key.decode(encoding) == ssid:
+                    return key
+            except (AttributeError, UnicodeDecodeError):
+                pass
+    return ssid if ssid else b""
 
 wifi = {}
 
 def wifi_reset():
     wifi.clear()
-    wifi.update(wlan=None, ssid=None, nets=[], failed={},
-                state="off", ip=None, rssi=None, home=False,
+    wifi.update(wlan=None, ssid=None, ssid_key=None, nets=[], failed={},
+                state="off", ip=None, rssi=None, home=False, web=False,
                 backoff=L.WIFI_RETRY, last_check=L._stamp(),
                 cand=[], cand_i=0, try_at=None,
                 roam_at=L._stamp(), prev_status=None,
@@ -40,7 +64,7 @@ def wifi_reset():
                 pb_at=L.time.ticks_ms(), pb_scans=0, pb_empty=0, hr_empty=0,
                 wake=False, wake_at=None,
                 blank_rssi=None, blank_bssid=None, blank_bad=[],
-                blank_ours=False, home_aps=[], home_miss={}, learn=False,
+                blank_ours=False, home_aps=[],
                 home_pos=[],
                 hid_wait=L.ROAM_CHECK, hid_at=None, blank_any=False,
                 rounds=0, hh=None,
@@ -69,13 +93,15 @@ def _wifi_diag(kind, line):
     at[kind] = L._stamp()
     L._diag_write(line + (" (+%d more)" % n if n else ""))
 
-def _mark_failed(ssid, why=""):
-    wifi["failed"][ssid] = L._stamp()
+def _mark_failed(key, why=""):
+    net = _net(key)
+    ssid = net.get("ssid", key)
+    wifi["failed"][key] = L._stamp()
     wifi["fails"] = wifi["fails"] + 1
     print("wifi fail", ssid, why)
     _wifi_diag("fail", "wifi fail %s %s" % (ssid, why))
-    if wifi["roaming"] and _net_home(ssid):
-        if not _net_hidden(ssid):
+    if wifi["roaming"] and net.get("home"):
+        if not net.get("hidden"):
             b = wifi["roam_backoff"]
             wifi["roam_backoff"] = min(max(b * 2, L.ROAM_CHECK), L.ROAM_BACKOFF_MAX)
         else:
@@ -124,10 +150,10 @@ def _scan_known(w, fx=None, lim=None, k="empty"):
     """Visible known nets, strongest BSSID per SSID, or None if scan fails.
     Hidden APs are listed with an empty SSID; the strongest blank RSSI is
     a hint that *some* hidden AP is nearby (not necessarily ours). One of
-    the hidden home's learned BSSIDs (_learn_home) at >= ROAM_MIN_RSSI is
+    the hidden home's legacy BSSID hints at >= ROAM_MIN_RSSI is
     taken first (blank_ours); else the strongest blank AP stays weak
-    evidence (a mesh node not learned yet): enough for the candidate order
-    and a roam, not for "home in range" or the keep-alive wake. A blank AP
+    evidence (a mesh node not in the cache): enough for the candidate order
+    and a roam, not for the keep-alive wake. A blank AP
     whose hidden-home try failed lately (blank_bad) is skipped. A
     MemoryError after the scan (the stay check, the copies below) is a
     failed scan too: it escaped wifi_tick and reset the board. The UART is
@@ -209,16 +235,9 @@ def _scan_found(aps, fx=None, lim=None):
     return found
 
 def home_in_range(fx=None):
-    """True while a home network is in range (>= ROAM_MIN_RSSI): the RSSI
-    of the connected home network, else a scan (~2 s, the radio turned on
-    for it and off again when it slept). None when that cannot be told
-    (no home network configured, a connect in progress, scan failed).
-    On the home link the bar is SEEN_MIN_RSSI: ROAM_MIN_RSSI is for
-    jumping to a weak AP; associated at -78 dBm the board is at home, and
-    that False let a multipath jump end the home stay (_home_veto). The
-    same bar holds for the scan while the radio sleeps after the home link
-    (sleep_home): a home AP at -78 dBm was in range connected, out of it
-    asleep, and the veto let the drift go out (WEB=0 sleeps at home)."""
+    """A home candidate for a reconnect, based on link RSSI or a scan.
+    Scan sightings are hints only. Use the lower SEEN_MIN_RSSI threshold
+    on a home link or when the radio slept after one."""
     w = wifi["wlan"]
     if w is None or not _has_home():
         return None
@@ -254,18 +273,40 @@ def home_in_range(fx=None):
             return True
     return bool(_blank_home_ok(True, lim))    # (a hidden home: the same bar)
 
+def _home_link(w):
+    """Fresh evidence of a protected home association on the ESP32 port."""
+    if w is None or wifi["state"] != "connected" or not wifi["home"]:
+        return False
+    pw = _net(wifi["ssid_key"]).get("pw") or b""
+    if not isinstance(pw, bytes):
+        pw = pw.encode()
+    # ESP-IDF 5.5.2 defaults the STA auth threshold to WPA2 only when
+    # given a key of at least 8 bytes. Open networks remain usable, but
+    # their association cannot corroborate a GNSS departure veto.
+    if len(pw) < 8 or b"\0" in pw:
+        return False
+    try:
+        if w.status() != L.network.STAT_GOT_IP:
+            return False
+    except L.WLAN_ERR:
+        return False
+    r = _rssi(w)                          # measured on the associated AP
+    return r is not None and r >= L.SEEN_MIN_RSSI
+
 def _home_veto(now, sl, fx=None):
-    """A departure from a home stay while the home WiFi is still in range
-    is a GPS jump, not a departure (measured: a 194 m multipath jump ended a
-    home stay and uploaded 80 drift points). After a veto, departures wait
-    STILL_HOME_HOLD before the next check."""
-    if L._recent_s(sl.get("veto_at"), L.STILL_HOME_HOLD // 1000):
-        return True
-    if home_in_range(fx):
+    """Give a moving fix a bounded chance to return to the home anchor."""
+    at = sl.get("veto_at")
+    if (sl["rn"] >= len(L._RT) or
+            (at is not None and not L._recent_s(at, L.STILL_HOME_HOLD // 1000))):
+        return False
+    if not _home_link(wifi["wlan"]):
+        if wifi["state"] in ("sleep", "not found") and home_in_range(fx):
+            wifi_wake()                  # a scan can only request a round
+        return False
+    if at is None:
         sl["veto_at"] = L._stamp()
-        L._say("stay kept: home in range")
-        return True
-    return False
+        L._say("stay kept: home link up")
+    return True
 
 def _has_home():
     """Any home network configured (cached per nets list: wifi_tick asks
@@ -292,84 +333,6 @@ def _blank_home_ok(strict=False, lim=None):
         if n.get("home") and n.get("hidden"):
             return True
     return False
-
-def _learn_home(w):
-    """Connected to the hidden home: note its BSSID, so a neighbour's
-    empty-SSID AP no longer counts as home in range (_scan_known). v1.29
-    has no config("bssid") getter: so a scan while connected, and a
-    record carrying the hidden SSID (if the IDF names the AP it is on) or
-    else the one blank AP on the link's channel within LEARN_RSSI dB of its
-    RSSI is ours. Several such blank APs (or none): nothing learned.
-    Only on the hidden home itself: a drop before this tick and a hotspot
-    connect learned a neighbour's blank AP. A learned BSSID that is not the
-    link for HOME_AP_MISS connects, or that the scan shows with another
-    SSID, is dropped, so a wrong one does not stick. The list is kept in
-    HOME_APS_FILE when it changes."""
-    wifi["learn"] = False
-    ssid = wifi["ssid"]
-    if not (wifi["home"] and _net_hidden(ssid)):
-        return
-    me = _ssid_b(_net(ssid))             # (hidden home: it is configured)
-    try:
-        found = []
-        other = []                       # BSSIDs of visible networks
-        try:
-            ch = w.config("channel")
-        except (OSError, ValueError, TypeError, RuntimeError):
-            ch = None
-        r = _rssi(w)
-        L.feed()
-        L._rcv.read_uart()
-        try:
-            aps = w.scan()
-        except L.SCAN_ERR:
-            return
-        L.feed()
-        one, many = None, False
-        for rec in aps:
-            raw = rec[0]
-            if raw:
-                if raw == me:
-                    found.append(rec[1])  # named by the IDF: ours
-                else:
-                    other.append(rec[1])
-                continue
-            if ch is not None and rec[2] != ch:
-                continue
-            if r is not None and abs(rec[3] - r) > L.LEARN_RSSI:
-                continue
-            many = one is not None
-            one = rec[1]
-        if not found and one is not None and not many:
-            found.append(one)
-        if not found:
-            return                       # cannot tell: nothing changes
-        aps = wifi["home_aps"]
-        miss = wifi["home_miss"]
-        old = list(aps)
-        for x in old:
-            if x not in found:
-                miss[x] = miss.get(x, 0) + 1
-        for x in reversed(found):
-            miss.pop(x, None)
-            if x in aps:
-                aps.remove(x)
-            else:
-                print("wifi home ap learned")
-            aps.insert(0, x)
-        keep = [x for x in aps if miss.get(x, 0) < L.HOME_AP_MISS
-                and x not in other][:L.HOME_AP_MAX]
-        for x in aps:
-            if x not in keep:
-                miss.pop(x, None)
-        aps[:] = keep
-        if aps != old:
-            _home_aps_save()
-    except MemoryError:
-        # the scan's list, the bytes() copies, the save: at ~15 KB free
-        # after a dense scan this escaped wifi_tick and reset the board;
-        # nothing is learned this time (learn stays cleared)
-        L.gc.collect()
 
 def _list_load(path, cap, parse, ro, tag):
     """Up to cap items of path, one a line (parse: the item, or None, or a
@@ -446,20 +409,11 @@ def _home_ap_parse(line):
     return b if len(b) == 6 else None
 
 def _home_aps_load():
-    """The hidden home's BSSIDs learned before the reboot: the keep-alive
-    wake and "home in range" know it before it connected once. One that
-    cannot be read (EIO) is not saved over this boot (_home_aps_ro): the
-    next learnt BSSID wrote the part read as the whole list, the mesh's
-    other APs gone for good."""
+    """Read legacy hidden AP hints for reconnect scheduling only.
+    MicroPython 1.29 on ESP32 does not expose the associated BSSID, so
+    never infer or persist it from scans."""
     wifi["home_aps"] = _list_load(L.HOME_APS_FILE, L.HOME_AP_MAX, _home_ap_parse,
-                                  _home_aps_ro, "home aps")
-
-_home_aps_ro = [False]                   # HOME_APS_FILE not read whole: kept
-
-def _home_aps_save():
-    """HOME_APS_FILE rewritten (only when the list changed), hex lines."""
-    _list_save(L.HOME_APS_FILE, wifi["home_aps"],
-               lambda b: L.binascii.hexlify(b) + b"\n", _home_aps_ro, "home aps")
+                                  [False], "home aps")
 
 def _home_pos_m(a, ssid):
     """Metres from a to the nearest home position learned on the home
@@ -468,6 +422,8 @@ def _home_pos_m(a, ssid):
     home network's are no answer: a second home 5.5 km away, its own never
     learned, ended every stay its fix was lost going in to (5.5 km from
     the one learned)."""
+    if ssid is None:
+        return None
     m = None
     for p in wifi["home_pos"]:
         if p[2] == ssid:
@@ -486,9 +442,11 @@ def _home_pos_learn(sl):
     proven across a reboot too (kept in RAM only, the home in use fell
     out at a reboot and one new place after it). What _still_beat's flip
     without a fix is checked against."""
+    s = wifi["ssid_key"]
+    if s is None:
+        return
     sl["hp"] = True
     a = sl["anchor"]
-    s = wifi["ssid"] or ""
     hp = wifi["home_pos"]
     for i in range(len(hp)):
         p = hp[i]
@@ -503,14 +461,26 @@ def _home_pos_learn(sl):
     _home_pos_save()
 
 def _home_pos_parse(line):
-    """A HOME_POS_FILE line: "lat lon ssid", the SSID in hex (any byte of
-    it; none for an empty one), or None."""
-    x = line.decode().split()
+    """Read "lat lon ssid": hex SSID bytes with a ':' prefix for non-ASCII."""
+    x = line.split()
     if not 2 <= len(x) <= 3:
         return None
-    p = (float(x[0]), float(x[1]),
-         L.binascii.unhexlify(x[2].encode()).decode() if len(x) == 3 else "")
+    field = x[2] if len(x) == 3 else b""
+    marked = field.startswith(b":")
+    ssid = L.binascii.unhexlify(field[1:] if marked else field)
+    if not marked and any(c >= 128 for c in ssid):
+        # Older firmware wrote the display name. A non-ASCII Latin-1
+        # spelling could have come from different bytes (also if the old
+        # profile is no longer configured). Relearn it on a proven link.
+        if all(ord(c) <= 255 for c in ssid.decode()):
+            return None
+    p = (float(x[0].decode()), float(x[1].decode()), ssid)
     return p if -90 <= p[0] <= 90 and -180 <= p[1] <= 180 else None
+
+def _home_pos_line(p):
+    ssid = p[2]
+    marker = b":" if any(c >= 128 for c in ssid) else b""
+    return b"%.6f %.6f " % (p[0], p[1]) + marker + L.binascii.hexlify(ssid) + b"\n"
 
 def _home_pos_load():
     """The home positions learned before the reboot (_home_pos_ro, as the
@@ -524,8 +494,7 @@ def _home_pos_save():
     """HOME_POS_FILE rewritten (a few bytes, a new position or a new
     order), as HOME_APS_FILE."""
     _list_save(L.HOME_POS_FILE, wifi["home_pos"],
-               lambda p: (b"%.6f %.6f " % (p[0], p[1])
-                          + L.binascii.hexlify(p[2].encode()) + b"\n"),
+               _home_pos_line,
                _home_pos_ro, "home pos")
 
 def _hidden_home_target(now, arrival=False):
@@ -541,8 +510,8 @@ def _hidden_home_target(now, arrival=False):
         return None                      # a hidden-home roam failed lately
     for n in wifi["nets"]:
         if (n.get("home") and n.get("hidden")
-                and n["ssid"] != wifi["ssid"]
-                and not L._recent_s(wifi["failed"].get(n["ssid"]), L.FAIL_HOLD // 1000)):
+                and _ssid_b(n) != wifi["ssid_key"]
+                and not L._recent_s(wifi["failed"].get(_ssid_b(n)), L.FAIL_HOLD // 1000)):
             target = dict(n)
             target["bssid"] = None
             return target
@@ -562,11 +531,11 @@ def _candidate_order(w):
     if scanned is None:
         cands = [dict(n) for n in wifi["nets"]]
     else:
-        seen = set(n["ssid"] for n in scanned)
+        seen = set(_ssid_b(n) for n in scanned)
         every = rounds % L.UNLISTED_EVERY == 0
         blank = wifi["blank_any"]
         cands = scanned + [dict(n) for n in wifi["nets"]
-                           if n["ssid"] not in seen
+                           if _ssid_b(n) not in seen
                            and (every or (blank and n.get("hidden")))]
     if _blank_home_ok() and wifi["blank_ours"]:
         # a hidden home behind one of its learned BSSIDs gets the scan's
@@ -578,7 +547,7 @@ def _candidate_order(w):
     good, bad = [], []
     failed = wifi["failed"]
     for n in cands:
-        (bad if L._recent_s(failed.get(n["ssid"]), L.FAIL_HOLD // 1000)
+        (bad if L._recent_s(failed.get(_ssid_b(n)), L.FAIL_HOLD // 1000)
          else good).append(n)
 
     def _home_first(rows):
@@ -634,10 +603,11 @@ def _wifi_ip(w, net):
 
 def _wifi_connect(w, net):
     wifi["ssid"] = net["ssid"]          # (the password stays in nets only)
+    wifi["ssid_key"] = _ssid_b(net)
     wifi["home"] = bool(net.get("home"))
+    wifi["web"] = False
     wifi["state"] = "connecting"
     wifi["try_at"] = L.time.ticks_ms()
-    wifi["learn"] = False                # only a hidden-home GOT_IP sets it
     print("wifi try", net["ssid"])
     _wifi_clear(w)
     # the reason left after the clear (v1.29 keeps a disconnect reason until
@@ -648,26 +618,19 @@ def _wifi_connect(w, net):
     except L.WLAN_ERR:
         wifi["prev_status"] = None
     _wifi_ip(w, net)
-    ssid = net.get("raw") or net["ssid"]
     try:
-        w.connect(ssid, net["pw"], bssid=net.get("bssid"))
+        w.connect(net.get("raw", net["ssid"]), net["pw"], bssid=net.get("bssid"))
     except L.WLAN_ERR as e:
-        _mark_failed(net["ssid"], "connect %r" % (e,))
+        _mark_failed(wifi["ssid_key"], "connect %r" % (e,))
         return _wifi_next(w)
     return True
 
-def _net(ssid):
-    """The configured network ssid ({}: none)."""
+def _net(key):
+    """The profile with this SSID identity ({}: none)."""
     for n in wifi["nets"]:
-        if n["ssid"] == ssid:
+        if _ssid_b(n) == key:
             return n
     return {}
-
-def _net_home(ssid):
-    return bool(_net(ssid).get("home"))
-
-def _net_hidden(ssid):
-    return bool(_net(ssid).get("hidden"))
 
 def _net_web(ssid):
     return bool(_net(ssid).get("web"))
@@ -679,7 +642,7 @@ def _has_web():
 def _web_link():
     """The page is served on the link that is up: home, a network with
     SSIDn_WEB=1 (not home for anything else), or any with WEB_AWAY."""
-    return bool(wifi["home"] or L.WEB_AWAY or _net_web(wifi["ssid"]))
+    return bool(wifi["home"] or L.WEB_AWAY or wifi["web"])
 
 def _wifi_got_ip(w):
     # "connected" last: what raised on the way (a MemoryError formatting the
@@ -689,12 +652,14 @@ def _wifi_got_ip(w):
         wifi["ip"] = w.ifconfig()[0]
     except L.WLAN_ERR:
         wifi["ip"] = None
-    bad = L._dns_bad.get(wifi["ssid"])     # a new IP: its resolver asked again
+    bad = L._dns_bad.get(_network_key())  # a new IP: its resolver asked again
     if bad is not None and bad[1] != wifi["ip"]:   # (a reconnect with the
-        L._dns_bad.pop(wifi["ssid"], None)           # same one: not, a flaky
+        L._dns_bad.pop(_network_key(), None)        # same one: not, a flaky
                                                    # link blocked 7 s each)
     wifi["rssi"] = _rssi(w)
-    wifi["home"] = _net_home(wifi["ssid"])
+    net = _net(wifi["ssid_key"])
+    wifi["home"] = bool(net.get("home"))
+    wifi["web"] = bool(net.get("web"))
     wifi["down_at"] = None
     lost = wifi["lost_at"]
     if lost is not None:
@@ -706,29 +671,27 @@ def _wifi_got_ip(w):
             pass                         # (only the diag line)
         wifi["lost_at"] = None
     wifi["learn"] = False
-    if wifi["home"] and _net_hidden(wifi["ssid"]):
+    if wifi["home"] and net.get("hidden"):
         # our hidden home answered: no blank AP stays blamed for an
-        # earlier failed try, hidden roams are due again, and its BSSID is
-        # learned on the next wifi_tick (_learn_home)
+        # earlier failed try and hidden roams are due again
         wifi["blank_bad"] = []
         wifi["hid_wait"] = L.ROAM_CHECK
         wifi["hid_at"] = None
-        wifi["learn"] = True
     wifi["sleep_home"] = False
     wifi["idle_at"] = L._stamp()
-    wifi["failed"].pop(wifi["ssid"], None)
+    wifi["failed"].pop(wifi["ssid_key"], None)
     wifi["backoff"] = L.WIFI_RETRY
     wifi["roam_at"] = L._stamp()
     wifi["roaming"] = False
     wifi["seen_wait"] = L.SEEN_WAIT
     if wifi["home"]:
         wifi["roam_backoff"] = L.ROAM_CHECK
-    L._up_net_new(wifi["ssid"])
+    L._up_net_new(_network_key())
     if L._ntp[0] is None:
         # no answer yet: a backoff grown on a network without internet
         # does not carry over to this one (up to an hour of "--:--")
         L._ntp[1], L._ntp[2] = None, L.NTP_RETRY // 2
-    elif L._ntp_net[0] != wifi["ssid"]:
+    elif L._ntp_net[0] != _network_key():
         # another network: asked again (an answer taken on a foreign one
         # may be a lie; the newer one corrects the board clock, _rtc_sync)
         L._ntp[1], L._ntp[2] = None, L.NTP_RETRY // 2
@@ -754,12 +717,12 @@ def _wifi_failed(w, s, elapsed):
     # -75 dBm, a dip under ROAM_MIN_RSSI skipped the retry the 202 quirk
     # needs, and the reconnect after a drop failed round after round
     quirk = s == getattr(L.network, "STAT_WRONG_PASSWORD", 202)
-    if (net is not None and net["ssid"] == ssid and not wifi["retried"]
+    if (net is not None and _ssid_b(net) == wifi["ssid_key"] and not wifi["retried"]
             and rssi is not None and (quirk or rssi >= L.ROAM_MIN_RSSI)):
         wifi["retried"] = True
         print("wifi retry", ssid, why)
         return _wifi_connect(w, net)
-    _mark_failed(ssid, why)
+    _mark_failed(wifi["ssid_key"], why)
     return _wifi_next(w)
 
 def _wifi_next(w):
@@ -824,7 +787,7 @@ def _home_seeable(ssid=None):
     aps = wifi["home_aps"]
     any_ = False
     for n in wifi["nets"]:
-        if not n.get("home") or (ssid is not None and n["ssid"] != ssid):
+        if not n.get("home") or (ssid is not None and _ssid_b(n) != ssid):
             continue
         if n.get("hidden") and not aps:
             return False
@@ -994,8 +957,8 @@ def _try_roam_home(w, arrival=False):
     target = None
     for n in found or ():
         if (n.get("home") and n.get("rssi", -100) >= L.ROAM_MIN_RSSI
-                and n["ssid"] != wifi["ssid"]
-                and not L._recent_s(wifi["failed"].get(n["ssid"]), L.FAIL_HOLD // 1000)):
+                and _ssid_b(n) != wifi["ssid_key"]
+                and not L._recent_s(wifi["failed"].get(_ssid_b(n)), L.FAIL_HOLD // 1000)):
             target = n
             break
     if target is None:
@@ -1007,7 +970,7 @@ def _try_roam_home(w, arrival=False):
     if arrival:
         wifi["roam_backoff"] = L.ROAM_CHECK
         wifi["roam_at"] = L._stamp()
-    cur = _net(wifi["ssid"])
+    cur = _net(wifi["ssid_key"])
     wifi["cand"] = [target] + ([dict(cur)] if cur else [])
     wifi["cand_i"] = 0
     wifi["retried"] = False
@@ -1297,8 +1260,6 @@ def wifi_tick():
         if wifi["state"] != "connected":
             _wifi_got_ip(w)
         else:
-            if wifi["learn"]:
-                _learn_home(w)
             if L._age_s(wifi["last_check"]) >= L.WIFI_CHECK // 1000:
                 wifi["rssi"] = _rssi(w)
                 wifi["last_check"] = L._stamp()
@@ -1344,7 +1305,7 @@ def wifi_tick():
         # a drop: what dropped decides whether _web_search searches
         wifi["down_home"] = bool(wifi["home"])
         wifi["down_rssi"] = wifi["rssi"]
-        wifi["down_ssid"] = wifi["ssid"]   # whose return a scan must see
+        wifi["down_ssid"] = wifi["ssid_key"]   # whose return a scan must see
         ssid, rssi = wifi["ssid"] or "", wifi["rssi"]
         # a stay that began at home stays a home stay while the link is
         # down (a router restart): at_home() reads sleep_home off-line
@@ -1354,7 +1315,6 @@ def wifi_tick():
         wifi["try_at"] = now
         wifi["cand"] = []
         wifi["cand_i"] = 0
-        wifi["learn"] = False            # (it may come back on a hotspot)
         wifi["rounds"] = 0               # the next round tries every network
         print("wifi lost", ssid)
         try:                             # last: a MemoryError formatting it
