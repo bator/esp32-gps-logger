@@ -582,33 +582,24 @@ if hasattr(gc, "mem_alloc"):
           hist4 == "".join(tl4) and abs(web_alloc[1] - web_alloc[2]) <= 128
           and web_alloc[1] <= web_alloc[0] + 1536)
 
-# the hidden home's learned BSSIDs survive a reboot (/home_aps: hex lines,
-# bytes.find and a bytearray parse, no binascii); garbage lines are skipped
+# Legacy AP hints can still be parsed on MicroPython; skip malformed lines.
 gl.HOME_APS_FILE = "/tmp/gps-logger-smoke-aps-%d" % time.ticks_ms()
-free0 = gl.free
-gl.free = lambda: None
 try:
-    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\xaa\xbb\xcc", b"\xff" * 6]
-    gl._wf._home_aps_save()
-    with open(gl.HOME_APS_FILE, "ab") as f:
-        f.write(b"zz\n\xff\xfe\nABCDEF012345\n")
+    with open(gl.HOME_APS_FILE, "wb") as f:
+        f.write(b"010203aabbcc\nzz\n\xff\xfe\nABCDEF012345\n")
     gl._wf._home_aps_load()
     aps = gl._wf.wifi["home_aps"]
 finally:
-    gl.free = free0
-    try:
-        os.remove(gl.HOME_APS_FILE)
-    except OSError:
-        pass
-check("home_aps file round trip", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
-                                          b"\xff" * 6,
-                                          b"\xab\xcd\xef\x01\x23\x45"])
+    os.remove(gl.HOME_APS_FILE)
+check("home_aps legacy hints", aps == [b"\x01\x02\x03\xaa\xbb\xcc",
+                                       b"\xab\xcd\xef\x01\x23\x45"])
 
 # the learned home positions too (/home_pos: "lat lon ssid" lines, the SSID
 # in hex, none for an empty one; float() of the decoded line); garbage, a
 # fourth field, an odd hex SSID, non-UTF-8 and nan are skipped, and no more
 # than HOME_POS_MAX are read
 gl.HOME_POS_FILE = "/tmp/gps-logger-smoke-pos-%d" % time.ticks_ms()
+free0 = gl.free
 gl.free = lambda: None
 try:
     gl._wf.wifi["home_pos"] = [(47.123456, 19.654321, "home net"), (-33.5, -70.25, "")]

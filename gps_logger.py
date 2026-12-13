@@ -540,7 +540,7 @@ STILL_MOVE_HITS = 3                      # matching window pairs that move
                                          # the anchor (a two-window multipath
                                          # shift moved it twice in 2 h)
 STILL_HOME_HOLD = 60000                  # ms a departure from home waits
-                                         # after the home WiFi was in range
+                                         # while the protected home link is up
 STILL_GAP = 30000                        # ms without a usable fix that counts
                                          # as a gap (the device may have moved)
 STILL_HOME_FIX = 300000                  # ms: an away stay whose last usable
@@ -638,15 +638,8 @@ WIFI_DIAG_GAP = 300000                   # ms between diag lines of one kind
                                          # counted into the next one
 BLANK_BAD_HOLD = 3600000                 # ms a blank AP whose hidden-home
                                          # try failed is not tried again
-HOME_AP_MAX = 4                          # BSSIDs of the hidden home learned
-                                         # while connected to it (kept in
-                                         # HOME_APS_FILE across reboots)
-HOME_AP_MISS = 5                         # hidden-home connects through other
-                                         # BSSIDs before an unseen one is
-                                         # dropped (a wrong one cannot stick)
-HOME_APS_FILE = "/home_aps"              # learned BSSIDs, hex, one per line
-LEARN_RSSI = 8                           # dB: the one blank AP on the link's
-                                         # channel this close to its RSSI
+HOME_AP_MAX = 4                          # limit on legacy reconnect hints
+HOME_APS_FILE = "/home_aps"              # legacy BSSID hints, hex, one per line
 UNLISTED_EVERY = 4                       # rounds: a network a good scan did
                                          # not list is tried every Nth round
 WEB_SEARCH = 1800000                     # ms: WEB on and no scan keep-alive:
@@ -3126,6 +3119,7 @@ def _still_active(now, pos, fx=None):
     sl = log["still"]
     a = sl["anchor"]
     d = _dist(a[0], a[1], pos[0], pos[1])
+    held = sl["veto_at"] is not None      # departure already confirmed by GNSS
     gap = sl["last_at"] is not None and _age_s(sl["last_at"]) > STILL_GAP // 1000
     if d > STILL_EXIT and (gap or sl["gap_at"] is not None):
         # Back after a fix gap out past STILL_EXIT (a metro or a garage,
@@ -3149,7 +3143,7 @@ def _still_active(now, pos, fx=None):
         elif d + STILL_TOL >= sl["last_d"]:
             sl["gap_n"] += 1
         _ring_add(sl, now, pos, d, fx)
-        if _still_recede(sl, d) or d > STILL_GAP_JUMP or (
+        if _still_recede(sl, d) or held or d > STILL_GAP_JUMP or (
                 sl["gap_n"] >= STILL_MIN_FIXES
                 and _age_s(sl["gap_at"]) >= STILL_GAP_STAY // 1000):
             if not (sl["home"] and not sl["door"]
@@ -3157,16 +3151,13 @@ def _still_active(now, pos, fx=None):
                 sl["far_d"] = d          # (for the "stay end" line)
                 _still_leave(fx=fx, why="gap")
                 return
-            sl.update(gap_ref=pos, gap_at=_stamp(), gap_n=1, far_n=0, far_d=0,
-                      far_slow=0)
-    elif d > STILL_EXIT and d + STILL_TOL >= sl["far_d"]:
+    elif d > STILL_EXIT and d + STILL_TOL >= (sl["last_d"] if held else sl["far_d"]):
         _ring_add(sl, now, pos, d, fx)
-        if _still_recede(sl, d):
+        if _still_recede(sl, d) or held:
             if not (sl["home"] and not sl["door"]
                     and _wf._home_veto(now, sl, fx)):
                 _still_leave(fx=fx)
                 return
-            sl["far_n"], sl["far_d"], sl["far_slow"] = 0, 0, 0
     else:
         sl["far_n"], sl["far_d"], sl["far_slow"] = 0, 0, 0
         sl.update(gap_n=0, gap_at=None, gap_ref=None)
@@ -3215,6 +3206,7 @@ def _still_active(now, pos, fx=None):
     if d > STILL_NEAR:
         sl["far_at"] = _stamp()
     if d <= STILL_EXIT:
+        sl["veto_at"] = None
         sl["door"] = False               # (a flip without a fix: at home)
     home = bool(_wf.at_home())
     if home != sl["home"]:

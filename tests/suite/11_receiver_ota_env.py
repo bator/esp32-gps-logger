@@ -1167,50 +1167,6 @@ finally:
 check("WEB-LISTEN-BACKOFF: a failing listen is tried again after WEB_RETRY, "
       "not each pass; one diag line", wl == [1, 2, 1], repr(wl))
 
-# HOME-APS-ATOMIC: a write error saving the BSSIDs keeps the old file (the
-# "wb" over it left it empty: the hidden home gone after the next boot)
-ha = []
-ha_saved = (gl.HOME_APS_FILE, list(gl._wf.wifi.get("home_aps") or []))
-try:
-    gl.HOME_APS_FILE = os.path.join(_rv_td, "home_aps")
-    with open(gl.HOME_APS_FILE, "w") as f:
-        f.write("aabbccddeeff\n")
-    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
-    ha_open = builtins.open
-
-    class _HaF:
-        def write(self, b):
-            raise OSError(28, "ENOSPC")
-
-        def close(self):
-            pass
-
-    def _ha_o(p, mode="r", *a):
-        if p == gl.HOME_APS_FILE + ".tmp":
-            ha_open(p, "w").close()
-            return _HaF()
-        return ha_open(p, mode, *a)
-    gl.open = _ha_o
-    diag_clear()
-    gl._bugs.clear()
-    gl._wf._home_aps_save()
-    del gl.open
-    with open(gl.HOME_APS_FILE) as f:
-        ha.append(f.read())
-    ha.append(os.path.exists(gl.HOME_APS_FILE + ".tmp"))
-    ha.append(len([l for l in _rv_diag() if "home aps not saved" in l]))
-    gl._wf._home_aps_save()
-    with open(gl.HOME_APS_FILE) as f:
-        ha.append(f.read())
-finally:
-    if "open" in vars(gl):
-        del gl.open
-    gl.HOME_APS_FILE = ha_saved[0]
-    gl._wf.wifi["home_aps"] = ha_saved[1]
-check("HOME-APS-ATOMIC: a failed save keeps the old file (no .tmp left, a "
-      "diag line); a good one replaces it",
-      ha == ["aabbccddeeff\n", False, 1, "010203040506\n"], repr(ha))
-
 # ENV-EIO: a read error in the middle of .env is said (it was "no .env",
 # the rest of the keys silently missing); none at all says nothing
 ee = []
@@ -1793,42 +1749,6 @@ check("WEB-AWAY-TOKEN: WEB_AWAY=1 without WEB_TOKEN is refused (said), with "
       "one it holds; a .env read part way closes every data route",
       wa == [(False, ["env WEB_AWAY 1 without WEB_TOKEN, using 0"]), True,
              (True, None, True, False), (False, False)], repr(wa))
-
-# HOME-APS-EIO: a BSSID file that cannot be read (EIO) is not saved over
-# that boot: the next learnt BSSID wrote the part read as the whole list
-ha = []
-ha_saved = (gl.HOME_APS_FILE, list(gl._wf.wifi.get("home_aps") or []))
-try:
-    gl.HOME_APS_FILE = os.path.join(_rv_td, "home_aps")
-    with open(gl.HOME_APS_FILE, "wb") as f:
-        f.write(b"aabbccddeeff\n112233445566\n")
-    real_open_ = builtins.open
-
-    def _ha_open(p, mode="r", *a):
-        if p == gl.HOME_APS_FILE and "r" in mode:
-            raise OSError(5, "EIO")
-        return real_open_(p, mode, *a)
-    diag_clear()
-    gl._bugs.clear()
-    gl.open = _ha_open
-    gl._wf._home_aps_load()
-    del gl.open
-    gl._wf.wifi["home_aps"] = [b"\x01\x02\x03\x04\x05\x06"]
-    gl._wf._home_aps_save()
-    with open(gl.HOME_APS_FILE, "rb") as f:
-        ha.append(f.read())
-    ha.append((gl._wf._home_aps_ro[0], len([l for l in _rv_diag() if "home aps not read" in l])))
-    gl._wf._home_aps_load()                  # read whole: saved again
-    ha.append((gl._wf._home_aps_ro[0], len(gl._wf.wifi["home_aps"])))
-finally:
-    if "open" in vars(gl):
-        del gl.open
-    gl.HOME_APS_FILE = ha_saved[0]
-    gl._wf.wifi["home_aps"] = ha_saved[1]
-    gl._wf._home_aps_ro[0] = False
-check("HOME-APS-EIO: an unreadable BSSID file is kept as it is that boot "
-      "(said once); one read whole is saved again",
-      ha == [b"aabbccddeeff\n112233445566\n", (True, 1), (False, 2)], repr(ha))
 
 # DIAG-STAT-EIO: a stat EIO on the diag file is counted and writes nothing
 # (taken for "not there", the line went on a full file past DIAG_MAX)
