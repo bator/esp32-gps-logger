@@ -416,6 +416,34 @@ try:
     check("SLEEP-KEPT-RTC: a retained gap cannot use the newer sleep's RTC",
           _sl_read() == _sl_kept and gl._bat._sl_est[0] is None
           and os.listdir(_sl_dir) == [], repr((_sl_read(), RTC.mem)))
+    # The stay filter has not yet seen enough fixes to end the stay, but
+    # automatic sleep must already refuse to turn off tracking.
+    def _sl_departing():
+        gl._rcv.reset()
+        _sl_setup(anchor=(47.5, 19.0))
+        gl._wf.wifi.update(state="sleep", sleep_home=True)
+        gl.log["still"]["home"] = True
+        _sl_ticks(3599 * 1000, step=1000)
+        for east_ in (60, 70, 80):
+            sv_fix(east_, 0, speed=20.0)
+
+    _sl_departing()
+    n_ = len(_deepsleeps)
+    try:
+        gl._bat._sl_go("idle")
+    except SystemExit as e_:
+        if str(e_) != "machine.deepsleep":
+            raise
+    check("SLEEP-DEPARTURE: the final idle-sleep decision refuses a "
+          "recent departure even while the home stay is active",
+          gl.log["still"]["active"] and len(_deepsleeps) == n_
+          and _sl_read() is None)
+    _sl_departing()
+    n_ = len(_deepsleeps)
+    _sl["motion"] = _sl_ticks(10 * 1000, step=1000)
+    check("SLEEP-DEPARTURE: the periodic check cannot put the logger to "
+          "sleep during the departure",
+          _sl["motion"] is None and len(_deepsleeps) == n_)
 finally:
     gl.esp32 = _sl_saved["esp32"]
     gl._diag_write = _sl_saved["diag"]

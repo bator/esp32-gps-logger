@@ -125,14 +125,22 @@ as that build's crash, as the logger's own crash branch does.
 
 ## Sleep
 
-After an hour of a stay (`SLEEP_AFTER` in `.env`; the GPS says the board
-has not moved, or it is on the home network without a usable fix, as the
-display counts one), or when the **USER button is held for 8 s**, the board
-deep-sleeps: the display goes dark at once, it waits for the button to be
-let go, closes the track (on WiFi it first uploads what waits, 10 minutes at
-most), writes the time and place it fell asleep to `/sleep`, and turns the
-GNSS, the display, the battery's divider and the unused LoRa radio off. A tap
-still only lights the display; nothing else uses a long press.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f130a0818b99b57bf15c445271be12fad82fd3c2bb1e879fe6ff8abacde97352 -->
+
+After an hour of a stay (`SLEEP_AFTER` in `.env`), the board can deep-sleep.
+A stay can also count while connected to the home network without a usable
+fix. Recent GPS evidence of a departure resets the automatic sleep timer.
+
+Holding the **USER button for 8 s** also starts deep sleep. The display goes
+dark, the board waits for the button to be released, and it closes the track.
+For automatic sleep on WiFi, it first allows up to 10 minutes for pending
+uploads. The board writes the time and place it fell asleep to `/sleep` and
+turns off the GNSS, display, battery divider and unused LoRa radio. A tap only
+lights the display.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - **Waking:** press the USER button (a deep sleep's wake, not the download
   mode even when held) or the reset button (a power-on). The logger then

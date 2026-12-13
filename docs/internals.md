@@ -662,16 +662,24 @@ roams back off on their own without slowing checks for a visible home.
 `gps_battery.py` (`_sl_*`, beside the battery cutoff's sleep), called from
 the loop as `sleep_tick`.
 
-- **When.** A stay as the display counts one (`sl["active"]`, or the home
-  network up and no usable fix for `STILL_GAP`) `SLEEP_AFTER` old, looked at
-  every 5 s; or the USER button down on every pass for `SLEEP_HOLD` (a pass
-  more than a second after the last read, a blocked POST, starts the count
-  again; a refused hold counts again only after a release). Never before
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d815ad345abcedc72d2cf21b1103a08a54357fb00f45398373a7075bb8fe70fd -->
+
+- **When.** An active stay without recent departure evidence, or the home
+  network up without a usable fix for `STILL_GAP`, must last `SLEEP_AFTER`
+  before automatic sleep. The logger checks every 5 s and again before
+  shutting down; recent departure evidence clears the timer. Holding the
+  USER button for `SLEEP_HOLD` also sleeps the logger (a pass more than a
+  second after the last read, such as a blocked POST, starts the count again;
+  a refused hold counts again only after a release). Neither can sleep before
   `BOOT_OK_MS`, with `ota["pend"]` set (the deep sleep's wake is a reset: the
-  bootloader rolls a pending image back) or an update being fetched; the
-  idle one not on a USB host's SOFs (`_usb_host`). On WiFi the open track is
-  closed and the sleep waits while `pending()` lists files, `SLEEP_UP_WAIT`
-  at most.
+  bootloader rolls back a pending image), or during an update fetch.
+  Automatic sleep is disabled on a USB host's SOFs (`_usb_host`). On WiFi
+  the open track is closed and the sleep waits while `pending()` lists
+  files, for up to `SLEEP_UP_WAIT`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Going.** The display dark, the button's release waited for (held, ext0
   would wake it at once; `SLEEP_RELEASE` more is a stuck button: no sleep),
   `esp32.wake_on_ext0(Pin(0), WAKEUP_ALL_LOW)` first (it raising is no

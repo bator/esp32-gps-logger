@@ -965,12 +965,18 @@ def _sl_pressed():
         return False
 
 def _sl_still():
-    """A stay as the display counts one (_tft_light): the GPS says the
-    board has not moved, or it is on the home network without a usable fix
-    for STILL_GAP (on a desk indoors)."""
+    """Require a stay without recent departure evidence for automatic sleep."""
     sl = L.log["still"]
-    return sl["active"] or (L._wf.at_home() and not L._recent_s(
-        sl["last_at"], L.STILL_GAP // 1000))
+    recent = L._recent_s(sl["last_at"], L.STILL_GAP // 1000)
+    if sl["active"]:
+        # The heartbeat already checks for a way out, including receding
+        # fixes before STILL_EXIT. An old fix gap alone is not movement.
+        return not ((recent and L._beat_held(sl, capped=False))
+                    or L._recent_s(sl["far_at"], L.STILL_BACK // 1000)
+                    or L._recent_s(sl["veto_at"], L.STILL_HOME_HOLD // 1000))
+    now = L.time.ticks_ms()
+    return (L._wf.at_home() and not recent
+            and not (L.has_fix(now) and L._usable(now)))
 
 def _sl_busy():
     """Why the board must not sleep now, or None: the boot not proven yet
@@ -1124,6 +1130,9 @@ def _sl_go(why):
             _sl_st[0] = L._stamp()
             return
     L.time.sleep_ms(50)                  # (its bounce)
+    if why == "idle" and not _sl_still():
+        _sl_st[:3] = [None, None, False]
+        return
     try:
         _sl_wake_src()
     except Exception as e:
