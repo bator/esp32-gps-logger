@@ -1053,17 +1053,17 @@ try:
     _clock[0] = 5000
     gl._wf.wifi_reset()
     gl._wf.wifi["blank_bad"] = [(b"\x02" * 6, _gck.stamp())]
-    gl._wf.wifi["failed"]["home"] = _gck.stamp()
+    gl._wf.wifi["failed"][b"home"] = _gck.stamp()
     _clock[0] = 65000                     # a minute on
     _cb_fresh = (gl._wf._blank_bad(b"\x02" * 6),
-                 gl._recent_s(gl._wf.wifi["failed"]["home"], gl.FAIL_HOLD // 1000))
+                 gl._recent_s(gl._wf.wifi["failed"][b"home"], gl.FAIL_HOLD // 1000))
     _t, _cb_end = 65000, 65000 + _cs_w
     while _t < _cb_end:
         _t = min(_t + 30000, _cb_end)
         _clock[0] = _t % _cs_w
         _gck.stamp()
     _cb_stale = (gl._wf._blank_bad(b"\x02" * 6),
-                 gl._recent_s(gl._wf.wifi["failed"]["home"], gl.FAIL_HOLD // 1000))
+                 gl._recent_s(gl._wf.wifi["failed"][b"home"], gl.FAIL_HOLD // 1000))
 finally:
     time.ticks_diff, time.ticks_add, time.ticks_ms, _cb_up, _clock[0] = _cb_save
     _gck._up[:] = _cb_up

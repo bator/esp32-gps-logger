@@ -341,7 +341,22 @@ tell a stay from a drive, so the stay filter works on positions.
 
 ## WiFi
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:db11256f6613102dcb71dd2771480fe6ba4e4f5486f41d525a64ed1ea1eaa7e4 -->
+
+### Saved home positions
+
+The logger matches each learned home position to the original SSID bytes.
+In `/home_pos`, the hex field for a non-ASCII SSID starts with `:` to
+distinguish it from records written by older firmware using the display
+name. Older records with a potentially ambiguous name are ignored. A home
+stay with a usable fix learns the position again.
+
 ### Choosing a network
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 1. Scan once, keep the strongest BSSID per SSID.
 2. Try a home AP at ≥ −75 dBm first, then other visible known APs, strongest

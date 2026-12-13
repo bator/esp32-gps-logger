@@ -2706,7 +2706,7 @@ def _still_beat(now):
         la = sl["last_at"]
         if not sl["home"] and (la is None
                                or _age_s(la) >= STILL_GAP // 1000):
-            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid"] or "")
+            m = _wf._home_pos_m(sl["anchor"], _wf.wifi["ssid_key"])
             if (la is not None and _age_s(la) < STILL_HOME_FIX // 1000
                     and (m is None or m <= HOME_POS_NEAR)):
                 # the fix lost going in, the home WiFi up a minute later
