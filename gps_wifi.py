@@ -255,12 +255,13 @@ def home_in_range(fx=None):
     return bool(_blank_home_ok(True, lim))    # (a hidden home: the same bar)
 
 def _home_veto(now, sl, fx=None):
-    """A departure from a home stay while the home WiFi is still in range
-    is a GPS jump, not a departure (measured: a 194 m multipath jump ended a
-    home stay and uploaded 80 drift points). After a veto, departures wait
-    STILL_HOME_HOLD before the next check."""
-    if L._recent_s(sl.get("veto_at"), L.STILL_HOME_HOLD // 1000):
-        return True
+    """Give a possible GPS jump one STILL_HOME_HOLD grace period.
+
+    An in-range WiFi signal cannot renew the grace period; a usable fix
+    near the stay's anchor clears it in _still_active."""
+    veto_at = sl.get("veto_at")
+    if veto_at is not None:
+        return L._recent_s(veto_at, L.STILL_HOME_HOLD // 1000)
     if home_in_range(fx):
         sl["veto_at"] = L._stamp()
         L._say("stay kept: home in range")

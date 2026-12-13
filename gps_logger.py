@@ -3097,6 +3097,10 @@ def _still_leave(wifi_seen=False, fx=None, why="recede"):
     _say("stay end %s far %d" % (why, int(sl["far_d"])))
     _wf.wifi["sleep_home"] = False           # left: no longer at home
     log["still"] = _still_state()
+    if not wifi_seen:
+        # A usable fix ended the stay. It still counts when deciding
+        # whether a connected board has been without a fix for STILL_GAP.
+        log["still"]["last_at"] = _stamp()
 
 def _still_recede(sl, d):
     """A sample out past STILL_EXIT: True when the departure is clear.
@@ -3172,6 +3176,7 @@ def _still_active(now, pos, fx=None):
         sl.update(gap_n=0, gap_at=None, gap_ref=None)
         _ring_add(sl, now, pos, d, fx)
         if d <= STILL_NEAR:
+            sl["veto_at"] = None         # back at the stay: a new excursion may get grace
             # pos into the anchor, a running mean over STILL_MEAN_N fixes.
             # Kept as an offset from a fixed reference: in single precision
             # a latitude plus a centimetre-sized step is the same latitude.

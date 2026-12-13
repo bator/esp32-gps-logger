@@ -3507,10 +3507,11 @@ try:
           and gl._wf.wifi["state"] == "sleep")
     n_before = len(sv_lines())
     jump_away(12)
+    vetoed = gl.log["still"].get("veto_at") is not None
     both(30)
     check("VETO: a receding jump with home in range keeps the stay",
           sv_active() and len(sv_lines()) == n_before
-          and gl.log["still"].get("veto_at") is not None
+          and vetoed
           and not wl().active(),
           "active=%s new=%d radio=%s" % (sv_active(), len(sv_lines()) - n_before,
                                          wl().active()))
@@ -3521,6 +3522,20 @@ try:
         gl._wf.wifi_tick()
     check("VETO: with home out of range (-88 dBm) the departure goes",
           not sv_active() and len(sv_lines()) > n_before)
+    sv_reset()
+    w, calls, out = rv_start_wifi(rv_env, [("home", -40)], ["home"])
+    both(150)
+    # A matching scan remains visible, but association cannot succeed.
+    WLAN.ok = set()
+    jump_away(12)
+    stayed = sv_active() and gl.log["still"]["veto_at"] is not None
+    for i in range(12, 12 + gl.STILL_HOME_HOLD // gl.SAMPLE + 10):
+        if not sv_active():
+            break
+        jump_away(1, start=160 + i * 3)
+    check("VETO: matching scans allow a brief grace but cannot keep a "
+          "receding departure from opening a track",
+          stayed and not sv_active() and gl.log["file"] is not None)
     sv_reset()
     w, calls, out = rv_start_wifi(rv_env, [], [])  # nothing in range: away
     both(150)
