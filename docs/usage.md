@@ -146,7 +146,13 @@ lights the display.
   mode even when held) or the reset button (a power-on). The logger then
   starts as after any boot: the receiver needs its ~3 minutes to a fix, as
   after a power cycle.
-- **The gap:** once a fix tells the time, the time asleep
+- **Points while asleep:** a timer wakes the board every 10 minutes. With the
+  GNSS and the display off it writes an anchor point at the place it fell
+  asleep, tries to upload what waits (at most 60 s, 30 s without a known
+  network) and sleeps again. This needs the board clock set by GPS in the
+  current or an earlier sleep's run; without a fix before the sleep, the last
+  sleep's place is used. Not after a power-on with no fix since.
+- **The gap:** once a fix tells the time, what is left of the time asleep
   goes up to Dawarich as an anchor point every 10 minutes at the place it
   slept (a track file of its own, uploaded like any other, the first
   10 minutes after the start, none at the wake; at most 7 days of it). After

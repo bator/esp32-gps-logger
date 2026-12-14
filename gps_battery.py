@@ -867,7 +867,7 @@ def _sl_boot(idle, saved=False):
         r = _sl_rec[0] = _sl_load()
         if r is None:
             return
-        how = "button" if idle else (
+        how = ("timer" if L._timer_wake() else "button") if idle else (
             "reset" if L._cause() == getattr(L.machine, "PWRON_RESET", 1)
             else "boot %s" % L._cause())
         if idle and saved and r[3] >= 0:
@@ -897,37 +897,43 @@ def _sl_ghosts(r, end, src):
     if s0 >= 0 and lat is not None and end > s0:
         n = (min(end, s0 + L.SLEEP_GHOST_MAX) - s0 - 1) // g
     if n > 0:
-        fr = L.free()
-        if fr is not None and fr < L.MIN_FREE + 48 * n + 1024:
-            raise OSError(28, "no room for the sleep's %d points" % n)
-        try:
-            L.os.mkdir(L.LOG_DIR)
-        except OSError:
-            pass
-        t1 = s0 + g
-        name = L._tcn(L._stamp_s(t1)[1])
-        for i in range(60):
-            p = L.LOG_DIR + "/" + name
-            if L._size_or_gone(p + ".trk") is None and \
-                    L._size_or_gone(p + L.TRB) is None:
-                break
-            name = L._tcn(L._stamp_s(t1 + i + 1)[1])
-        tmp = p + ".trk.tmp"
-        c = "%.6f,%.6f,,," % (lat, lon)
-        with _open(tmp, "w") as f:
-            f.write("#TRK1\n")
-            for k in range(n):
-                f.write(c + L._stamp_s(t1 + k * g)[1] + "\n")
-                if k % 100 == 99:
-                    L.feed()
-            f.write(L.FOOTER)
-        L.os.rename(tmp, p + ".trk")
-        L.up["left"] += n                # (up_reset counted the files before)
+        _sl_points(s0, lat, lon, n)
     L._diag_write("sleep gap %s %s: %d points (%s)" % (
         "-" if s0 < 0 else L._stamp_s(s0)[0],
         "-" if end is None or s0 < 0 else L._hms(max(0, end - s0)), n, src)
         + ("" if lat is not None else ", no place"))
     _sl_drop()
+
+def _sl_points(s0, lat, lon, n):
+    """n anchor points at lat, lon, every SLEEP_GHOST s after s0, into a
+    .trk of their own. A write that failed raises."""
+    g = L.SLEEP_GHOST
+    fr = L.free()
+    if fr is not None and fr < L.MIN_FREE + 48 * n + 1024:
+        raise OSError(28, "no room for the sleep's %d points" % n)
+    try:
+        L.os.mkdir(L.LOG_DIR)
+    except OSError:
+        pass
+    t1 = s0 + g
+    name = L._tcn(L._stamp_s(t1)[1])
+    for i in range(60):
+        p = L.LOG_DIR + "/" + name
+        if L._size_or_gone(p + ".trk") is None and \
+                L._size_or_gone(p + L.TRB) is None:
+            break
+        name = L._tcn(L._stamp_s(t1 + i + 1)[1])
+    tmp = p + ".trk.tmp"
+    c = "%.6f,%.6f,,," % (lat, lon)
+    with _open(tmp, "w") as f:
+        f.write("#TRK1\n")
+        for k in range(n):
+            f.write(c + L._stamp_s(t1 + k * g)[1] + "\n")
+            if k % 100 == 99:
+                L.feed()
+        f.write(L.FOOTER)
+    L.os.rename(tmp, p + ".trk")
+    L.up["left"] += n                    # (up_reset counted the files before)
 
 def _sl_ghost_tick():
     """The gap's end, once known: the wake's UTC by a fix's clock
@@ -1090,13 +1096,135 @@ def _sl_save(why):
     pos = (sl.get("anchor") if sl.get("active") else None) or L.log.get("prev")
     rtc = (_sl_rtc_s() if c is not None and L._rtc_set[0]
            and L._rtc_ntp[0] is None else None)
+    if pos is None or s0 < 0:            # (no fix this boot: the last one's)
+        k = _sl_place()
+        if k is not None:
+            pos = pos or k[:2]
+            if s0 < 0:
+                s0, rtc = k[2], k[3]
     line = "%d %s %s %d %s\n" % (
         s0, "-" if pos is None else "%.6f" % pos[0],
         "-" if pos is None else "%.6f" % pos[1],
         -1 if rtc is None else rtc, why)
     with _open(L.SLEEP_FILE, "w") as f:
         f.write(line)
+    if pos is not None and s0 >= 0 and rtc is not None:
+        with _open(L.SLEEP_PLACE, "w") as f:
+            f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, rtc))
     return line
+
+def _sl_place():
+    """(lat, lon, UTC s now, board clock s now) by the last sleep's
+    SLEEP_PLACE and the board clock that ran on since it (a power-on clears
+    it), or None; not on an NTP-set clock."""
+    t = _sl_rtc_s()
+    if t is None or L._rtc_ntp[0] is not None:
+        return None
+    try:
+        with _open(L.SLEEP_PLACE, "r") as f:
+            w = f.read(100).split()
+        lat, lon, s0, rtc = float(w[0]), float(w[1]), int(w[2]), int(w[3])
+    except (OSError, ValueError, IndexError):
+        return None
+    if t < rtc or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon, s0 + t - rtc, t
+
+def _sl_timer_ms(r):
+    """ms to the next point of the gap r, or None (no timer): without a
+    place, a start time or its board clock none could be written."""
+    if r is None or r[0] < 0 or r[1] is None or r[3] < 0:
+        return None
+    t = _sl_rtc_s()
+    if t is None:
+        return None
+    due = L.SLEEP_GHOST - (t - r[3]) + 5     # (its own margin: drift)
+    return min(max(due, 30), L.SLEEP_GHOST + 5) * 1000
+
+def _sl_advance(r):
+    """The gap's points due by now written, the gap's start moved past them
+    (SLEEP_FILE: UTC and board clock by the same step). -> the new record."""
+    s0, lat, lon, rtc, why = r
+    g = L.SLEEP_GHOST
+    t = _sl_rtc_s()
+    if t is None or s0 < 0 or rtc < 0 or lat is None:
+        return r
+    n = max(0, (t - rtc) // g)
+    if not n:
+        return r
+    _sl_points(s0, lat, lon, n)
+    s0, rtc = s0 + n * g, rtc + n * g
+    with _open(L.SLEEP_FILE, "w") as f:
+        f.write("%d %.6f %.6f %d %s\n" % (s0, lat, lon, rtc, why))
+    L._diag_write("sleep beat %s: %d points" % (L._stamp_s(s0)[0], n))
+    return s0, lat, lon, rtc, why
+
+def _sl_beat(env, saved):
+    """A timer wake of the idle sleep: the points due written at the place
+    it slept, one WiFi try to upload what waits (SLEEP_BEAT_MAX s at most,
+    SLEEP_BEAT_NOWIFI without a network), and to sleep again; the GNSS and
+    the TFT stay off. Returns (the boot goes on) with the button down, on a
+    computer's USB or without a button wake; else never on the board."""
+    if _sl_pressed() or _usb_host():
+        return
+    try:
+        _sl_wake_src()
+    except Exception:
+        return
+    L._boot_ok()                         # (not a failed boot every time)
+    r = _sl_rec[0]
+    mark = b"idle"
+    if r is not None and saved:          # (this sleep's clock baseline)
+        try:
+            r = _sl_rec[0] = _sl_advance(r)
+            mark = b"idle saved"
+        except Exception as e:           # (kept: again at the next wake)
+            L._bug_once("bug sleep beat %s" % repr(e)[:60],
+                        ("sleep beat", type(e)))
+    try:
+        L._wf.wifi_start(env)
+        t0 = look = L._stamp()
+        while L._age_s(t0) < L.SLEEP_BEAT_MAX:
+            L.feed()
+            L.uptime_s()
+            L._guarded("wifi", L._wf.wifi_tick)
+            L._guarded("upload", L.upload_tick)
+            if _sl_pressed():
+                L.machine.reset()        # (a normal boot: the GNSS, the TFT)
+            if L._wf.wifi["state"] != "connected":
+                if L._age_s(t0) >= L.SLEEP_BEAT_NOWIFI:
+                    break
+            elif L._age_s(look) >= 2:
+                look = L._stamp()
+                if not L.pending():
+                    break
+            L.time.sleep_ms(50)
+    except Exception as e:
+        L._bug_once("bug sleep beat up %s" % repr(e)[:60],
+                    ("sleep beat up", type(e)))
+    _sl_lora()
+    _sl_down(mark, _sl_timer_ms(r) if mark == b"idle saved" else None)
+
+def _sl_down(mark, ms):
+    """The radio off, the mark in RTC memory, the divider and Vext held
+    off, deep sleep for ms (None: till the button)."""
+    try:
+        L._wf.wifi_stop()
+    except Exception:
+        pass
+    try:
+        _rtc_write(t=mark)
+    except Exception:
+        pass
+    for pin in (L.HELTEC_VBAT_CTL, L.HELTEC_VEXT):
+        try:
+            L.Pin(pin, L.Pin.OUT, value=0, hold=True)
+        except Exception:
+            pass
+    if ms is None:
+        L.machine.deepsleep()
+    else:
+        L.machine.deepsleep(ms)
 
 def _sl_go(why):
     """Into the idle sleep (why: "idle", "button"), unless _sl_busy (a diag
@@ -1107,8 +1235,9 @@ def _sl_go(why):
     start (_sl_save), one diag line, the radio off, the display off, the
     mark in RTC memory (_idle_woke: the wake boots as a reset), the
     SX1262, the battery's divider and the GNSS's rail (Vext: the receiver,
-    its LNA, the TFT) off and held, deep sleep with no timer. Never returns
-    on the board."""
+    its LNA, the TFT) off and held, deep sleep: woken by the button, and
+    every SLEEP_GHOST by the timer for a point (_sl_beat). Never returns on
+    the board."""
     b = _sl_busy()
     if b is not None:
         L._diag_write("sleep %s: not now, %s" % (why, b))
@@ -1155,22 +1284,15 @@ def _sl_go(why):
         else " after %s still" % L._hms(L._age_s(st)), end,
         "kept" if rec is None else rec.strip(),
         "" if lora else ", lora sleep failed"))
-    try:
-        L._wf.wifi_stop()
-    except Exception:
-        pass
+    ms = None
+    if mark == b"idle saved":
+        try:
+            ms = _sl_timer_ms(_sl_load())
+        except Exception:
+            pass
     if t is not None:
         try:
             t.off()
         except Exception:
             pass
-    try:
-        _rtc_write(t=mark)
-    except Exception:
-        pass
-    for pin in (L.HELTEC_VBAT_CTL, L.HELTEC_VEXT):
-        try:
-            L.Pin(pin, L.Pin.OUT, value=0, hold=True)
-        except Exception:
-            pass
-    L.machine.deepsleep()
+    _sl_down(mark, ms)

@@ -688,7 +688,8 @@ the loop as `sleep_tick`.
   line), `/sleep` written, the radio and the display off, `idle` in RTC
   memory's line after the boot-fail count, the SX1262 to `SetSleep` over a
   SoftSPI with NSS held high, GPIO2 (the divider) and Vext held low, and
-  `machine.deepsleep()` without a timer. GPIO0 is a strapping pin, but a
+  `machine.deepsleep()`, with a timer to the next point when the record has a
+  place, a start and the board clock (else without one). GPIO0 is a strapping pin, but a
   deep sleep's wake latches no straps (a core reset, not a chip reset), so a
   held button wakes it, not the download mode. The pull on GPIO0 in the
   sleep is the board's: MicroPython 1.29 sets no RTC pull for ext0 (ESP-IDF
@@ -703,6 +704,16 @@ the loop as `sleep_tick`.
   the import: `hold=False`; a held pin takes no value). `_sl_boot` reads
   `/sleep`; on the button's wake, with the board clock set before the sleep,
   it keeps the wake's UTC by the board clock (`_sl_est`).
+- **The timer wake** (`_sl_beat`, from `run()` right after `_sl_boot`; Vext
+  stays off, no TFT, no OTA check). The points due by the board clock are
+  written and the record's UTC and clock moved on by the same step
+  (`_sl_advance`), WiFi tried for an upload (`SLEEP_BEAT_MAX`,
+  `SLEEP_BEAT_NOWIFI`), then asleep again. The boot-fail count is cleared first,
+  or five timer wakes would end in the REPL. The button down resets into a
+  normal boot; a computer's USB boots on. A sleep without a fix takes place
+  and clocks from `/sleep_place` while the board clock has run on since (not
+  after a power-on, not on an NTP-set clock). Not tried on the board yet; the
+  current a timer wake draws is not measured.
 - **The gap.** The wake's UTC is the time now less the uptime: by a fix's
   clock (`log["clock"]`), else NTP's (`_ntp[0]`), else after
   `SLEEP_CLOCK_WAIT` the board clock's estimate. Its anchor points
