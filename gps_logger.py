@@ -455,6 +455,8 @@ SLEEP_RELEASE = 30000                    # ms it may stay held after that: the
 SLEEP_UP_WAIT = 600                      # s the sleep waits, on WiFi, for what
                                          # is still to upload (the track closed)
 SLEEP_GHOST = 600                        # s between the gap's anchor points
+SLEEP_PLACE = "/sleep_place"             # the last sleep's place and clocks,
+                                         # for a sleep without a fix
 SLEEP_GHOST_MAX = 7 * 86400              # s of the gap they fill at most (a
                                          # cell that died asleep, charged a
                                          # month later: not a month of points)
@@ -4858,6 +4860,7 @@ def _rtc_sync(now):
         print("rtc", repr(e))
         return
     _rtc_ntp[0] = ntp
+    _bat._sl_rtc_set()                   # (a sleep's place measured on it)
     if not _rtc_set[0]:
         _diag_write("clock set %s%s" % (_stamp_s(s)[0], src))
     _rtc_set[0] = True
