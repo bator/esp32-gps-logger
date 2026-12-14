@@ -3507,15 +3507,43 @@ try:
             gl._wf.wifi["home_aps"] = [bssid]
         slept = sv_active() and gl.log["still"]["home"] and gl._wf.wifi["state"] == "sleep"
         WLAN.scan_aps, WLAN.ok = aps, set()
-        for i in range(1, 120):
-            sv_fix(i * 5.5, 0, 20.0)
-            if not sv_active():
-                break
+        said, real_say = [], gl._say
+        gl._say = lambda l: (said.append(l), real_say(l))
+        nscan, real_scan_v = [0], WLAN.scan
+
+        def scan_v(self, *a):
+            nscan[0] += 1
+            return real_scan_v(self, *a)
+        WLAN.scan = scan_v
+        try:
+            for i in range(1, 120):
+                sv_fix(i * 5.5, 0, 20.0)
+                if not sv_active():
+                    break
+        finally:
+            gl._say = real_say
+            WLAN.scan = real_scan_v
         line_m = [sv_m(line) for line in sv_lines() if sv_m_ok(line)]
-        check("VETO: scan only (%r, %r) wakes Wi-Fi without delaying departure"
-              % (hidden, known), slept and not sv_active() and i < 40
-              and gl._wf.wifi["wake"] and any(3 < m < 30 for m in line_m),
-              repr((slept, i, gl._wf.wifi["wake"], line_m[:4])))
+        sl_s = gl.log["still"]
+        if hidden and not known:
+            # any strong blank AP: a hint for a round, never a hold
+            check("VETO: scan of an unknown blank AP wakes Wi-Fi without "
+                  "delaying departure", slept and not sv_active() and i < 40
+                  and gl._wf.wifi["wake"] and any(3 < m < 30 for m in line_m),
+                  repr((slept, i, gl._wf.wifi["wake"], line_m[:4])))
+            continue
+        # WEB=0 at home: the radio asleep after the home link, the home
+        # network in a scan holds the departure STILL_HOME_HOLD (one scan
+        # for the hold), the way out kept in the ring and written after it
+        check("VETO: radio asleep at home, home in a scan (%s) holds the "
+              "departure STILL_HOME_HOLD, the way out kept"
+              % ("known hidden BSSID" if hidden else "visible SSID"),
+              slept and not sv_active()
+              and 45 <= i <= 40 + gl.STILL_HOME_HOLD // 1000
+              and "stay kept: home in range" in said
+              and any(3 < m < 30 for m in line_m)
+              and nscan[0] <= 5,
+              repr((slept, i, nscan[0], line_m[:4])))
 
     def protected_stay():
         sv_reset()

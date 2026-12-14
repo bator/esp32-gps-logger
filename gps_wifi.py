@@ -64,7 +64,7 @@ def wifi_reset():
                 pb_at=L.time.ticks_ms(), pb_scans=0, pb_empty=0, hr_empty=0,
                 wake=False, wake_at=None,
                 blank_rssi=None, blank_bssid=None, blank_bad=[],
-                blank_ours=False, home_aps=[],
+                blank_ours=False, home_aps=[], veto_scan=None,
                 home_pos=[],
                 hid_wait=L.ROAM_CHECK, hid_at=None, blank_any=False,
                 rounds=0, hh=None,
@@ -293,19 +293,67 @@ def _home_link(w):
     r = _rssi(w)                          # measured on the associated AP
     return r is not None and r >= L.SEEN_MIN_RSSI
 
+def _home_scan_seen(fx=None):
+    """The radio asleep after the home link (sleep_home: WEB=0, all
+    uploaded): one scan at SEEN_MIN_RSSI, the bar of the link it slept
+    after. -> (veto, hint): veto, a configured home SSID at that bar, or a
+    hidden home's known BSSID (blank_ours); hint, as home_in_range (any
+    strong blank AP for a hidden home without known BSSIDs: a round may
+    tell, a veto it is not)."""
+    w = wifi["wlan"]
+    if w is None or not _has_home():
+        return False, False
+    lim = L.SEEN_MIN_RSSI
+    try:
+        w.active(True)
+        found = _scan_known(w, fx, lim, "hr_empty")
+    except L.SCAN_ERR:
+        found = None
+    finally:
+        try:
+            w.active(False)
+        except L.WLAN_ERR:
+            pass
+    if found is None:
+        return False, False
+    for n in found:
+        if n.get("home") and n.get("rssi", -100) >= lim:
+            return True, True
+    hint = bool(_blank_home_ok(True, lim))
+    return hint and bool(wifi["blank_ours"]), hint
+
 def _home_veto(now, sl, fx=None):
-    """Give a moving fix a bounded chance to return to the home anchor."""
+    """Give a moving fix a bounded chance to return to the home anchor
+    (measured: a 194 m multipath jump ended a home stay and uploaded 80
+    drift points). Held by a live protected home link, or, with the radio
+    asleep after the home link (sleep_home), by the home network in a
+    scan: that scan is taken once for the hold (wifi["veto_scan"]), not
+    each second. Either way at most STILL_HOME_HOLD or a full departure
+    ring."""
     at = sl.get("veto_at")
     if (sl["rn"] >= len(L._RT) or
             (at is not None and not L._recent_s(at, L.STILL_HOME_HOLD // 1000))):
         return False
-    if not _home_link(wifi["wlan"]):
+    if _home_link(wifi["wlan"]):
+        why = "home link up"
+    elif (at is not None and wifi["veto_scan"] is at
+          and wifi["state"] != "connected"):
+        return True                      # (this hold's scan; a round may run)
+    elif wifi["state"] == "sleep" and wifi["sleep_home"]:
+        veto, hint = _home_scan_seen(fx)
+        if not veto:
+            if hint:
+                wifi_wake()              # a round may tell, the stay goes
+            return False
+        why = "home in range"
+    else:
         if wifi["state"] in ("sleep", "not found") and home_in_range(fx):
             wifi_wake()                  # a scan can only request a round
         return False
     if at is None:
-        sl["veto_at"] = L._stamp()
-        L._say("stay kept: home link up")
+        at = sl["veto_at"] = L._stamp()
+        L._say("stay kept: " + why)
+    wifi["veto_scan"] = at if why == "home in range" else None
     return True
 
 def _has_home():
