@@ -715,8 +715,9 @@ the loop as `sleep_tick`.
   `/sleep` and tries again a minute on. A sleep before the gap was filled
   keeps its start, unless its wake is known by the board clock: then it is
   filled first (`_sl_save`). A sleep without a fix in its boot takes place
-  and clocks from `/sleep_place` (the last sleep's): now by the board clock
-  that ran on since, or the NTP-set clock itself; none after a power-on.
+  and time from `/sleep_place` (the last sleep's), run on by the board clock
+  as the boot found it, then by the uptime: an NTP-set clock is never taken
+  for UTC. A power-on takes `/sleep_place` off.
 
 ## Watchdog and recovery
 

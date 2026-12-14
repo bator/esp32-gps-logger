@@ -445,37 +445,63 @@ try:
     check("SLEEP-DEPARTURE: the periodic check cannot put the logger to "
           "sleep during the departure",
           _sl["motion"] is None and len(_deepsleeps) == n_)
-    # SLEEP-CARRY: a sleep without a fix in its boot starts its gap now, at
-    # the last sleep's place, the time by the board clock that ran on (or,
-    # NTP having set it, the clock itself); a power-on without it: none
+    # SLEEP-CARRY: a sleep without a fix in its boot starts its gap at the
+    # last sleep's place, the time run on by the board clock as the boot
+    # found it (NTP setting it later changes nothing); not after a power-on
     _sl_setup()
     gl._rtc_set[0], gl._rtc_ntp[0] = True, None
     RTC.dt = (2026, 12, 14, 0, 8, 0, 0, 0)
     _sl_rtc0 = gl._bat._sl_rtc_s()
     gl._bat._sl_save("button")
     os.remove(gl.SLEEP_FILE)
-    gl.log_reset()
-    gl._rtc_set[0] = False
-    RTC.dt = (2026, 12, 14, 0, 9, 0, 0, 0)            # 3600 s on
+
+    def _sl_next(cause_, dt_):
+        gl.log_reset()
+        gl._rtc_set[0], gl._rtc_ntp[0] = False, None
+        _reset_cause[0], RTC.dt = cause_, dt_
+        gl._bat._sl_boot(False)
+
+    _sl_next(2, (2026, 12, 14, 0, 9, 0, 0, 0))        # 3600 s on
+    RTC.dt = (2027, 1, 1, 4, 10, 0, 0, 0)             # (NTP stepped it)
+    gl._rtc_ntp[0] = (1, gl._stamp())
+    _sl_ntp_t = gl._bat._sl_rtc_s()
     _sl["carry"] = gl._bat._sl_save("button").split()
     os.remove(gl.SLEEP_FILE)
-    gl._rtc_ntp[0] = (_sl_rtc0 + 7200, gl._stamp())
-    RTC.dt = (2027, 1, 1, 4, 10, 0, 0, 0)
-    _sl_ntp_t = gl._bat._sl_rtc_s()
-    _sl["ntp"] = gl._bat._sl_save("button").split()
-    os.remove(gl.SLEEP_FILE)
-    gl._rtc_ntp[0] = None
-    RTC.dt = (2000, 1, 1, 5, 0, 0, 0, 0)
+    _sl_next(1, (2027, 1, 1, 4, 11, 0, 0, 0))
     _sl["cold"] = gl._bat._sl_save("button").split()
     check("SLEEP-CARRY: without a fix the gap starts at the last sleep's "
-          "place, now by the board clock (NTP-set: the clock itself); a "
-          "power-on's clock gives none",
-          _sl["carry"][:4] == ["220003600", "47.500000", "19.050000",
-                               str(_sl_rtc0 + 3600)]
-          and _sl["ntp"][:4] == [str(_sl_ntp_t), "47.500000",
-                                 "19.050000", str(_sl_ntp_t)]
-          and _sl["cold"][:4] == ["-1", "-", "-", "-1"],
-          repr((_sl["carry"], _sl["ntp"], _sl["cold"], _sl_rtc0)))
+          "place, its time by the board clock at the boot (an NTP-set clock "
+          "is not taken for UTC); a power-on takes the place off",
+          abs(int(_sl["carry"][0]) - 220003600) <= 1
+          and _sl["carry"][1:4] == ["47.500000", "19.050000",
+                                    str(_sl_ntp_t)]
+          and _sl["cold"][:4] == ["-1", "-", "-", "-1"]
+          and not os.path.exists(gl.SLEEP_PLACE),
+          repr((_sl["carry"], _sl["cold"], _sl_ntp_t)))
+    _reset_cause[0] = 1
+
+    # SLEEP-PLACE-FAIL: the place not written: the gap is saved all the same
+    _sl_setup()
+    gl._rtc_set[0], gl._rtc_ntp[0] = True, None
+    RTC.dt = (2026, 12, 14, 0, 8, 0, 0, 0)
+    _sl_bug, _sl_open_w = gl._bug_once, gl._bat._open
+
+    def _sl_noplace(path, mode):
+        if path == gl.SLEEP_PLACE:
+            raise OSError(28, "full")
+        return _sl_open_w(path, mode)
+
+    _sl["bugs"] = []
+    gl._bat._open = _sl_noplace
+    gl._bug_once = lambda *a_: _sl["bugs"].append(a_[0])
+    try:
+        _sl["pf"] = gl._bat._sl_save("button")
+    finally:
+        gl._bat._open, gl._bug_once = _sl_open_w, _sl_bug
+    check("SLEEP-PLACE-FAIL: a failed SLEEP_PLACE write leaves the saved gap "
+          "standing, one bug line",
+          _sl["pf"] is not None and _sl_read() == _sl["pf"]
+          and len(_sl["bugs"]) == 1, repr((_sl["pf"], _sl["bugs"])))
 
     # SLEEP-REFILL: asleep again before the gap was filled, with the wake's
     # time by the board clock known: filled first, then the new gap

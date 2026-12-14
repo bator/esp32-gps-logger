@@ -787,6 +787,8 @@ _sl_rec = [None]                         # the gap still to fill: (UTC s since
 _sl_est = [None]                         # UTC s of the wake by the board clock
 _sl_try = [None]                         # Stamp of a fill that failed
 _sl_t0 = [None]                          # Stamp of the boot (_sl_boot)
+_sl_base = [None]                        # (lat, lon, UTC at uptime 0) by the
+                                         # last sleep's SLEEP_PLACE, or None
 SLEEP_CHECK = 5000                       # ms between the stay's looks (pending()
                                          # lists the flash)
 
@@ -863,6 +865,7 @@ def _sl_boot(idle, saved=False):
     _sl_p[:] = [None, None, False]
     _sl_est[0] = None
     _sl_t0[0] = L._stamp()
+    _sl_base[0] = _sl_place()            # (now: no NTP has set the clock yet)
     try:
         r = _sl_rec[0] = _sl_load()
         if r is None:
@@ -1081,7 +1084,8 @@ def _sl_save(why):
     """The gap's start (now, the last time awake) into SLEEP_FILE: UTC by a
     fix (-1 without), the stay's anchor (else the last point; "-" without),
     the board clock if GPS set it (-1 otherwise) and why. Without a fix
-    this boot, the last sleep's place and the board clock (_sl_place). A
+    this boot, the last sleep's place, its time run on from there
+    (_sl_base). A
     gap not filled yet whose wake the board clock knows is filled first;
     one without is kept: the next one's fill starts from it. -> the line,
     or None."""
@@ -1095,12 +1099,11 @@ def _sl_save(why):
     pos = (sl.get("anchor") if sl.get("active") else None) or L.log.get("prev")
     rtc = (_sl_rtc_s() if c is not None and L._rtc_set[0]
            and L._rtc_ntp[0] is None else None)
-    if pos is None or s0 < 0:
-        k = _sl_place()
-        if k is not None:
-            pos = pos or k[:2]
-            if s0 < 0:
-                s0, rtc = k[2], k[3]
+    k = _sl_base[0]
+    if k is not None and (pos is None or s0 < 0):
+        pos = pos or k[:2]
+        if s0 < 0:
+            s0, rtc = k[2] + L._stamp(), _sl_rtc_s()
     line = "%d %s %s %d %s\n" % (
         s0, "-" if pos is None else "%.6f" % pos[0],
         "-" if pos is None else "%.6f" % pos[1],
@@ -1108,27 +1111,34 @@ def _sl_save(why):
     with _open(L.SLEEP_FILE, "w") as f:
         f.write(line)
     if pos is not None and s0 >= 0 and rtc is not None:
-        with _open(L.SLEEP_PLACE, "w") as f:
-            f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, rtc))
+        try:                             # (the gap is saved either way)
+            with _open(L.SLEEP_PLACE, "w") as f:
+                f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, rtc))
+        except Exception as e:
+            L._bug_once("bug sleep place %s" % repr(e)[:60],
+                        ("sleep place", type(e)))
     return line
 
 def _sl_place():
-    """(lat, lon, UTC s now, board clock s now) by the last sleep's
-    SLEEP_PLACE and the board clock that ran on since it (a power-on clears
-    it; one NTP set this boot is UTC itself), or None."""
-    t = _sl_rtc_s()
-    if t is None:
-        return None
+    """(lat, lon, UTC at uptime 0) by the last sleep's SLEEP_PLACE and the
+    board clock that ran on since it, or None. A power-on takes the file
+    off: a place from before it is not this run's, and the clock it cleared
+    measures nothing (NTP may set it again: never taken for UTC here)."""
     try:
+        if L._cause() == getattr(L.machine, "PWRON_RESET", 1):
+            L.os.remove(L.SLEEP_PLACE)
+            return None
+        t = _sl_rtc_s()
+        if t is None:
+            return None
         with _open(L.SLEEP_PLACE, "r") as f:
             w = f.read(100).split()
         lat, lon, s0, rtc = float(w[0]), float(w[1]), int(w[2]), int(w[3])
     except (OSError, ValueError, IndexError):
         return None
-    now = t if L._rtc_ntp[0] is not None else s0 + t - rtc
-    if now < s0 or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+    if t < rtc or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
-    return lat, lon, now, t
+    return lat, lon, s0 + t - rtc - L._stamp()
 
 def _sl_go(why):
     """Into the idle sleep (why: "idle", "button"), unless _sl_busy (a diag
