@@ -103,13 +103,6 @@ def _idle_woke(saved=False):
     except Exception:
         return False
 
-def _timer_wake():
-    """Whether the deep sleep ended on its timer (not the button)."""
-    try:
-        return machine.wake_reason() == getattr(machine, "TIMER_WAKE", 4)
-    except Exception:
-        return False
-
 def _woke():
     """Whether this boot is a wake from the battery cutoff's deep sleep
     (_vbat_sleep), not the idle sleep's (_idle_woke: that one boots as a
@@ -461,12 +454,9 @@ SLEEP_RELEASE = 30000                    # ms it may stay held after that: the
                                          # a stuck button, no sleep
 SLEEP_UP_WAIT = 600                      # s the sleep waits, on WiFi, for what
                                          # is still to upload (the track closed)
-SLEEP_GHOST = 600                        # s between the gap's anchor points:
-                                         # the timer wakes the sleep for each
-SLEEP_PLACE = "/sleep_place"             # the last sleep's place and clock,
-                                         # for one without a fix
-SLEEP_BEAT_MAX = 60                      # s a timer wake stays up at most to
-SLEEP_BEAT_NOWIFI = 30                   # upload; this long without a network
+SLEEP_GHOST = 600                        # s between the gap's anchor points
+SLEEP_PLACE = "/sleep_place"             # the last sleep's place and clocks,
+                                         # for a sleep without a fix
 SLEEP_GHOST_MAX = 7 * 86400              # s of the gap they fill at most (a
                                          # cell that died asleep, charged a
                                          # month later: not a month of points)
@@ -8502,7 +8492,6 @@ def run():
         idle = _idle_woke() and _cause() == getattr(
             machine, "DEEPSLEEP_RESET", -1)   # (_diag_boot takes the mark off)
         idle_saved = idle and _idle_woke(saved=True)
-        beat = idle and _timer_wake()    # (a point, an upload, asleep again)
         try:
             r = _bat._vb_rtc() if woke else None
             if r is None:                # (_vbat_boot's line: .env's then)
@@ -8512,8 +8501,7 @@ def run():
             note = "bug vbat boot %s" % repr(e)[:80]   # logger from starting)
         if _bat._vb_bo_go[0] is not None:     # (a brownout's boot goes on: marked
             _bat._vb_chg_store()              # before the load, _vb_bo_go)
-        if not beat:
-            _vext_on()                   # (a wake kept it off, a brownout's
+        _vext_on()                       # (a wake kept it off, a brownout's
         if _dark():                      # boot too)
             _gps_tx_back()               # (and the UART's TX an input)
         if env is None:
@@ -8536,9 +8524,6 @@ def run():
         _bat._sl_env(env)
         _bat._sl_boot(idle, idle_saved)  # (a sleep's gap: its anchor points
                                          # once the time is known, sleep_tick)
-        if beat:
-            _bat._sl_beat(env, idle_saved)    # (sleeps again, if it can)
-            _vext_on()
         _tft_start()                     # (at its light: .env is read)
         ota_boot()
         _rcv.gps_setup()

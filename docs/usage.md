@@ -146,20 +146,16 @@ lights the display.
   mode even when held) or the reset button (a power-on). The logger then
   starts as after any boot: the receiver needs its ~3 minutes to a fix, as
   after a power cycle.
-- **Points while asleep:** a timer wakes the board every 10 minutes. With the
-  GNSS and the display off it writes an anchor point at the place it fell
-  asleep, tries to upload what waits (at most 60 s, 30 s without a known
-  network) and sleeps again. This needs the board clock set by GPS in the
-  current or an earlier sleep's run; without a fix before the sleep, the last
-  sleep's place is used. Not after a power-on with no fix since.
-- **The gap:** once a fix tells the time, what is left of the time asleep
+- **The gap:** once a fix tells the time, the time asleep
   goes up to Dawarich as an anchor point every 10 minutes at the place it
   slept (a track file of its own, uploaded like any other, the first
   10 minutes after the start, none at the wake; at most 7 days of it). After
   the USER button's wake without a fix in 15 minutes, the board clock can
   give the time if GPS set it before sleep (minutes off after a day,
   estimated). After a reset, or another sleep while the gap is still pending,
-  the gap waits for a fix. A board carried elsewhere while asleep still gets
+  the gap waits for a fix, or is filled by the board clock before the board
+  sleeps again. A sleep without a fix starts its gap at the last sleep's
+  place (not after a power-on). A board carried elsewhere while asleep still gets
   its points at the place it fell asleep: nothing tells when it moved.
 - **Not:** on a computer's USB (`sleep kept: on USB`), in the first minute
   after a boot, or with an update pending its check (the wake would roll it

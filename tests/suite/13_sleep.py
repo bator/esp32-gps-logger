@@ -1,7 +1,6 @@
 # The idle sleep (gps_battery: _sl_*): an hour of a stay, or the USER button
 # held SLEEP_HOLD ms, deep sleep until the button (ext0) or the reset button;
-# a timer wake every SLEEP_GHOST s writes an anchor point and sleeps again,
-# the button's wake fills the rest of the gap
+# the wake fills the gap with an anchor point every SLEEP_GHOST s
 
 class _SlEsp32(object):
     """esp32.wake_on_ext0 as MicroPython 1.29's: (pin, level)."""
@@ -446,94 +445,59 @@ try:
     check("SLEEP-DEPARTURE: the periodic check cannot put the logger to "
           "sleep during the departure",
           _sl["motion"] is None and len(_deepsleeps) == n_)
-    # SLEEP-TIMER: with a GPS-set board clock the sleep also has a timer, for
-    # the next point; SLEEP_PLACE keeps the place and both clocks
+    # SLEEP-CARRY: a sleep without a fix in its boot starts its gap now, at
+    # the last sleep's place, the time by the board clock that ran on (or,
+    # NTP having set it, the clock itself); a power-on without it: none
     _sl_setup()
-    for n_ in os.listdir(_sl_dir):
-        os.remove(os.path.join(_sl_dir, n_))
     gl._rtc_set[0], gl._rtc_ntp[0] = True, None
     RTC.dt = (2026, 12, 14, 0, 8, 0, 0, 0)
     _sl_rtc0 = gl._bat._sl_rtc_s()
-    n_ = len(_deepsleeps)
-    try:
-        gl._bat._sl_go("button")
-    except SystemExit as e_:
-        if str(e_) != "machine.deepsleep":
-            raise
-    with open(gl.SLEEP_PLACE) as f_:
-        _sl["place"] = f_.read().split()
-    check("SLEEP-TIMER: a sleep with a GPS-set board clock wakes on a timer "
-          "for the next point (SLEEP_GHOST on), its place and clocks kept",
-          _deepsleeps[n_:] == [(gl.SLEEP_GHOST + 5) * 1000]
-          and RTC.mem.endswith(b"idle saved")
-          and _sl["place"] == ["47.500000", "19.050000", "220000000",
-                               str(_sl_rtc0)],
-          repr((_deepsleeps[n_:], RTC.mem, _sl["place"])))
-
-    # SLEEP-BEAT: the timer's wake writes the points due at that place,
-    # moves the gap's start past them, tries the upload and sleeps again
-    RTC.dt = (2026, 12, 14, 0, 8, 20, 10, 0)          # 1210 s on
-    _reset_cause[0] = 4
-    gl._wf.wifi_reset()
-    gl._bat._sl_boot(True, True)
-    gl._bat._sl_pressed = lambda: False
-    n_, t_ = len(_deepsleeps), _clock[0]
-    try:
-        gl._bat._sl_beat({}, True)
-    except SystemExit as e_:
-        if str(e_) != "machine.deepsleep":
-            raise
-    _sl["beat_files"] = sorted(os.listdir(_sl_dir))
-    with open(os.path.join(_sl_dir, _sl["beat_files"][0])) as f_:
-        _sl["beat_trk"] = f_.read().splitlines()
-    check("SLEEP-BEAT: a timer wake 1210 s on writes 2 points, moves the gap's "
-          "start 1200 s on (both clocks) and sleeps until the next is due; "
-          "without a network it gives up after SLEEP_BEAT_NOWIFI",
-          len(_sl["beat_files"]) == 1 and len(_sl["beat_trk"]) == 4
-          and _sl["beat_trk"][1] == "47.500000,19.050000,,," +
-          gl._stamp_s(220000600)[1]
-          and _sl_read() == "220001200 47.500000 19.050000 %d button\n"
-          % (_sl_rtc0 + 1200)
-          and _deepsleeps[n_:] == [(gl.SLEEP_GHOST - 10 + 5) * 1000]
-          and RTC.mem.endswith(b"idle saved")
-          and (gl.SLEEP_BEAT_NOWIFI - 1) * 1000 <= _clock[0] - t_
-          < gl.SLEEP_BEAT_MAX * 1000,
-          repr((_sl["beat_files"], _sl["beat_trk"], _sl_read(),
-                _deepsleeps[n_:], _clock[0] - t_)))
-
-    # SLEEP-BEAT-BUTTON: the button or a computer's USB: the boot goes on
-    n_ = len(_deepsleeps)
-    gl._bat._sl_pressed = lambda: True
-    _sl["b_pressed"] = gl._bat._sl_beat({}, True)
-    gl._bat._sl_pressed = lambda: False
-    gl._bat._usb_host = lambda: True
-    _sl["b_usb"] = gl._bat._sl_beat({}, True)
-    gl._bat._usb_host = lambda: None
-    gl._bat._sl_pressed = _sl_saved["pressed"]
-    check("SLEEP-BEAT-BUTTON: with the button down or on a computer's USB a "
-          "timer wake boots on", _sl["b_pressed"] is None
-          and _sl["b_usb"] is None and len(_deepsleeps) == n_)
-
-    # SLEEP-CARRY: a sleep without a fix in its boot takes the last one's
-    # place, its time by the board clock that ran on; not after a power-on
-    gl._bat._sl_drop()
+    gl._bat._sl_save("button")
+    os.remove(gl.SLEEP_FILE)
     gl.log_reset()
     gl._rtc_set[0] = False
-    RTC.dt = (2026, 12, 14, 0, 9, 0, 0, 0)            # 3600 s after the save
+    RTC.dt = (2026, 12, 14, 0, 9, 0, 0, 0)            # 3600 s on
     _sl["carry"] = gl._bat._sl_save("button").split()
-    gl._bat._sl_rec[0] = None
     os.remove(gl.SLEEP_FILE)
+    gl._rtc_ntp[0] = (_sl_rtc0 + 7200, gl._stamp())
+    RTC.dt = (2027, 1, 1, 4, 10, 0, 0, 0)
+    _sl_ntp_t = gl._bat._sl_rtc_s()
+    _sl["ntp"] = gl._bat._sl_save("button").split()
+    os.remove(gl.SLEEP_FILE)
+    gl._rtc_ntp[0] = None
     RTC.dt = (2000, 1, 1, 5, 0, 0, 0, 0)
     _sl["cold"] = gl._bat._sl_save("button").split()
-    check("SLEEP-CARRY: without a fix the last sleep's place, the time by the "
-          "board clock since; a power-on (no clock) none",
+    check("SLEEP-CARRY: without a fix the gap starts at the last sleep's "
+          "place, now by the board clock (NTP-set: the clock itself); a "
+          "power-on's clock gives none",
           _sl["carry"][:4] == ["220003600", "47.500000", "19.050000",
                                str(_sl_rtc0 + 3600)]
+          and _sl["ntp"][:4] == [str(_sl_ntp_t), "47.500000",
+                                 "19.050000", str(_sl_ntp_t)]
           and _sl["cold"][:4] == ["-1", "-", "-", "-1"],
-          repr((_sl["carry"], _sl["cold"])))
+          repr((_sl["carry"], _sl["ntp"], _sl["cold"], _sl_rtc0)))
+
+    # SLEEP-REFILL: asleep again before the gap was filled, with the wake's
+    # time by the board clock known: filled first, then the new gap
+    _sl_setup(clock_s=None)
     for n_ in os.listdir(_sl_dir):
         os.remove(os.path.join(_sl_dir, n_))
-    _reset_cause[0] = 1
+    with open(gl.SLEEP_FILE, "w") as f_:
+        f_.write("220000000 47.500000 19.050000 100 button\n")
+    gl._bat._sl_boot(False)
+    gl._bat._sl_est[0] = 220000000 + 3 * gl.SLEEP_GHOST + 5
+    gl.log["clock"] = None
+    _sl["r_line"] = gl._bat._sl_save("button")
+    _sl["r_files"] = sorted(os.listdir(_sl_dir))
+    with open(os.path.join(_sl_dir, _sl["r_files"][0])) as f_:
+        _sl["r_n"] = len(f_.read().splitlines()) - 2
+    check("SLEEP-REFILL: a sleep before the last gap's fill writes that gap "
+          "up to its wake first, then starts its own",
+          len(_sl["r_files"]) == 1 and _sl["r_n"] == 3
+          and _sl["r_line"] is not None and gl._bat._sl_rec[0] is None,
+          repr((_sl["r_line"], _sl["r_files"], _sl.get("r_n"))))
+    for n_ in os.listdir(_sl_dir):
+        os.remove(os.path.join(_sl_dir, n_))
     gl._rtc_set[0] = _sl_saved["rtc_set"]
     _sl_rm()
 
