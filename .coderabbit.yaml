@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit: only critical/major findings inline; stop automatic reviews after 3 reviewed pushes.
+# Ask for another pass with "@coderabbitai review", restart counting with "@coderabbitai resume".
+reviews:
+  profile: quiet
+  auto_review:
+    auto_pause_after_reviewed_commits: 3
