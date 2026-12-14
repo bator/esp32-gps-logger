@@ -480,6 +480,70 @@ try:
           repr((_sl["carry"], _sl["cold"], _sl_ntp_t)))
     _reset_cause[0] = 1
 
+    # SLEEP-BASE: no SLEEP_PLACE (its write failed): the button's wake takes
+    # the base from the gap record itself
+    _sl_setup(clock_s=None)
+    RTC.dt = (2026, 12, 14, 0, 9, 0, 0, 0)
+    _sl_t = gl._bat._sl_rtc_s()
+    with open(gl.SLEEP_FILE, "w") as f_:
+        f_.write("220000000 47.500000 19.050000 %d button\n"
+                 % (_sl_t - gl._stamp() - 3600))
+    _reset_cause[0] = 4
+    gl._bat._sl_boot(True, True)
+    _sl["base"] = gl._bat._sl_base[0]
+    check("SLEEP-BASE: a button wake without SLEEP_PLACE takes place and time "
+          "from the gap record",
+          _sl["base"] is not None and _sl["base"][:2] == (47.5, 19.05)
+          and abs(_sl["base"][2] - 220003600) <= 1,          # (UTC at boot)
+          repr(_sl["base"]))
+    _reset_cause[0] = 1
+    for n_ in os.listdir(_sl_dir):
+        os.remove(os.path.join(_sl_dir, n_))
+
+    # SLEEP-HANDOFF: the next gap's record not written: the filled one stands;
+    # a fix's clock bounds the fill over the board clock's estimate; an old
+    # SLEEP_PLACE never outlives a sleep whose own could not be written
+    _sl_setup(clock_s=None)
+    _sl_old = "220000000 47.500000 19.050000 100 button\n"
+    with open(gl.SLEEP_FILE, "w") as f_:
+        f_.write(_sl_old)
+    gl._bat._sl_boot(False)
+    gl._bat._sl_est[0] = 220000000 + 2 * gl.SLEEP_GHOST - 1
+    gl.log["clock"] = (220000000 + 2 * gl.SLEEP_GHOST + 1 + gl._stamp(),
+                       gl._stamp())
+    _sl_open_w = gl._bat._open
+
+    def _sl_nowrite(path, mode):
+        if "w" in mode and path.startswith(gl.SLEEP_FILE):
+            raise OSError(28, "full")
+        return _sl_open_w(path, mode)
+
+    gl._bat._open = _sl_nowrite
+    try:
+        gl._bat._sl_save("button")
+        _sl["h_err"] = None
+    except OSError as e_:
+        _sl["h_err"] = e_.args[0]
+    finally:
+        gl._bat._open = _sl_open_w
+    _sl["h_files"] = sorted(os.listdir(_sl_dir))
+    with open(os.path.join(_sl_dir, _sl["h_files"][0])) as f_:
+        _sl["h_n"] = len(f_.read().splitlines()) - 2
+    check("SLEEP-HANDOFF: the new gap's record not written, the filled one's "
+          "stands; the fill up to the fix's time, not the board clock's",
+          _sl["h_err"] == 28 and _sl_read() == _sl_old and _sl["h_n"] == 2
+          and gl._bat._sl_rec[0] is not None,
+          repr((_sl["h_err"], _sl_read(), _sl["h_n"])))
+    for n_ in os.listdir(_sl_dir):
+        os.remove(os.path.join(_sl_dir, n_))
+    _sl_setup()
+    with open(gl.SLEEP_PLACE, "w") as f_:
+        f_.write("1.000000 2.000000 1 1\n")
+    RTC.dt = (2000, 1, 1, 5, 0, 0, 0, 0)              # no board clock
+    gl._bat._sl_save("button")
+    check("SLEEP-PLACE-OLD: a sleep that cannot write its own SLEEP_PLACE "
+          "leaves no older one", not os.path.exists(gl.SLEEP_PLACE))
+
     # SLEEP-PLACE-FAIL: the place not written: the gap is saved all the same
     _sl_setup()
     gl._rtc_set[0], gl._rtc_ntp[0] = True, None

@@ -717,7 +717,10 @@ the loop as `sleep_tick`.
   filled first (`_sl_save`). A sleep without a fix in its boot takes place
   and time from `/sleep_place` (the last sleep's), run on by the board clock
   as the boot found it, then by the uptime: an NTP-set clock is never taken
-  for UTC. A power-on takes `/sleep_place` off.
+  for UTC. A power-on takes `/sleep_place` off. A fix before the first sleep
+  is needed to establish it: a first sleep without one has no start and no
+  place, and nothing is written for it. After a button wake the gap record
+  itself (place and clock) is the base, over the file.
 
 ## Watchdog and recovery
 

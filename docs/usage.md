@@ -155,7 +155,8 @@ lights the display.
   estimated). After a reset, or another sleep while the gap is still pending,
   the gap waits for a fix, or is filled by the board clock before the board
   sleeps again. A sleep without a fix starts its gap at the last sleep's
-  place (not after a power-on). A board carried elsewhere while asleep still gets
+  place (not after a power-on, and only once a sleep
+  had a fix). A board carried elsewhere while asleep still gets
   its points at the place it fell asleep: nothing tells when it moved.
 - **Not:** on a computer's USB (`sleep kept: on USB`), in the first minute
   after a boot, or with an update pending its check (the wake would roll it

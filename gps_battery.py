@@ -878,13 +878,15 @@ def _sl_boot(idle, saved=False):
             e = None if t is None or r[0] < 0 else r[0] + t - r[3] - L._stamp()
             if e is not None and e > r[0]:
                 _sl_est[0] = e
+                if r[1] is not None:     # (the latest sleep's: over the file)
+                    _sl_base[0] = (r[1], r[2], e)
         L._diag_write("sleep woke: %s%s" % (
             how, "" if _sl_est[0] is None
             else ", %s asleep by the board clock" % L._hms(_sl_est[0] - r[0])))
     except Exception as e:
         L._bug_once("bug sleep boot %s" % repr(e)[:60], ("sleep boot", type(e)))
 
-def _sl_ghosts(r, end, src):
+def _sl_ghosts(r, end, src, drop=True):
     """The gap of r (_sl_rec) up to end (UTC s since 2020: the wake) as a
     track file of anchor points every SLEEP_GHOST s from its start (not at
     it: the stay's own points are there), SLEEP_GHOST_MAX of it at most,
@@ -930,7 +932,8 @@ def _sl_ghosts(r, end, src):
         "-" if s0 < 0 else L._stamp_s(s0)[0],
         "-" if end is None or s0 < 0 else L._hms(max(0, end - s0)), n, src)
         + ("" if lat is not None else ", no place"))
-    _sl_drop()
+    if drop:
+        _sl_drop()
 
 def _sl_ghost_tick():
     """The gap's end, once known: the wake's UTC by a fix's clock
@@ -1085,15 +1088,18 @@ def _sl_save(why):
     fix (-1 without), the stay's anchor (else the last point; "-" without),
     the board clock if GPS set it (-1 otherwise) and why. Without a fix
     this boot, the last sleep's place, its time run on from there
-    (_sl_base). A
-    gap not filled yet whose wake the board clock knows is filled first;
-    one without is kept: the next one's fill starts from it. -> the line,
-    or None."""
-    if _sl_rec[0] is not None:
-        if _sl_est[0] is None:
-            return None
-        _sl_ghosts(_sl_rec[0], _sl_est[0], "board clock")
+    (_sl_base). A gap not filled yet whose wake is known (a fix's clock,
+    else the board clock) is filled first, its record standing until the
+    new one replaces it; one without is kept: the next one's fill starts
+    from it. SLEEP_PLACE is only ever this sleep's: taken off, then
+    written. -> the line, or None."""
     c = L.log.get("clock")
+    if _sl_rec[0] is not None:
+        end = _sl_est[0] if c is None else L._utc_s(c) - L._stamp()
+        if end is None:
+            return None
+        _sl_ghosts(_sl_rec[0], end, "board clock" if c is None else "gps",
+                   drop=False)
     s0 = L._utc_s(c) if c is not None else -1
     sl = L.log.get("still") or {}
     pos = (sl.get("anchor") if sl.get("active") else None) or L.log.get("prev")
@@ -1108,15 +1114,23 @@ def _sl_save(why):
         s0, "-" if pos is None else "%.6f" % pos[0],
         "-" if pos is None else "%.6f" % pos[1],
         -1 if rtc is None else rtc, why)
-    with _open(L.SLEEP_FILE, "w") as f:
+    tmp = L.SLEEP_FILE + ".tmp"
+    with _open(tmp, "w") as f:
         f.write(line)
-    if pos is not None and s0 >= 0 and rtc is not None:
-        try:                             # (the gap is saved either way)
+    L.os.rename(tmp, L.SLEEP_FILE)
+    _sl_rec[0] = _sl_est[0] = None
+    try:                                 # (the gap is saved either way)
+        try:
+            L.os.remove(L.SLEEP_PLACE)
+        except OSError:
+            pass
+        t = _sl_rtc_s()                  # (only the time since it counts)
+        if pos is not None and s0 >= 0 and t is not None:
             with _open(L.SLEEP_PLACE, "w") as f:
-                f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, rtc))
-        except Exception as e:
-            L._bug_once("bug sleep place %s" % repr(e)[:60],
-                        ("sleep place", type(e)))
+                f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, t))
+    except Exception as e:
+        L._bug_once("bug sleep place %s" % repr(e)[:60],
+                    ("sleep place", type(e)))
     return line
 
 def _sl_place():
