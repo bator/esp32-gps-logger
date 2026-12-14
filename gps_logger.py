@@ -4860,6 +4860,7 @@ def _rtc_sync(now):
         print("rtc", repr(e))
         return
     _rtc_ntp[0] = ntp
+    _bat._sl_rtc_set()                   # (a sleep's place measured on it)
     if not _rtc_set[0]:
         _diag_write("clock set %s%s" % (_stamp_s(s)[0], src))
     _rtc_set[0] = True

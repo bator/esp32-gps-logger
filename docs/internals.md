@@ -720,7 +720,10 @@ the loop as `sleep_tick`.
   for UTC. A power-on takes `/sleep_place` off. A fix before the first sleep
   is needed to establish it: a first sleep without one has no start and no
   place, and nothing is written for it. After a button wake the gap record
-  itself (place and clock) is the base, over the file.
+  itself (place and clock) is the base, over the file. Whenever the board
+  clock is set, the file is written again from the base against the new value,
+  or taken off without one. A filled gap whose next record fails to save is
+  dropped, so it is never filled twice (that sleep's start is lost with it).
 
 ## Watchdog and recovery
 

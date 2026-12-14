@@ -1094,7 +1094,8 @@ def _sl_save(why):
     from it. SLEEP_PLACE is only ever this sleep's: taken off, then
     written. -> the line, or None."""
     c = L.log.get("clock")
-    if _sl_rec[0] is not None:
+    filled = _sl_rec[0] is not None
+    if filled:
         end = _sl_est[0] if c is None else L._utc_s(c) - L._stamp()
         if end is None:
             return None
@@ -1115,23 +1116,43 @@ def _sl_save(why):
         "-" if pos is None else "%.6f" % pos[1],
         -1 if rtc is None else rtc, why)
     tmp = L.SLEEP_FILE + ".tmp"
-    with _open(tmp, "w") as f:
-        f.write(line)
-    L.os.rename(tmp, L.SLEEP_FILE)
+    try:
+        with _open(tmp, "w") as f:
+            f.write(line)
+        L.os.rename(tmp, L.SLEEP_FILE)
+    except Exception:
+        if filled:                       # (its points are written: never
+            _sl_drop()                   # again, though this sleep's start
+        raise                            # is lost with it)
     _sl_rec[0] = _sl_est[0] = None
-    try:                                 # (the gap is saved either way)
+    _sl_keep(pos, s0)                    # (the gap is saved either way)
+    return line
+
+def _sl_keep(pos, s0):
+    """SLEEP_PLACE anew: pos at UTC s0, against the board clock as it is now
+    (only the time since counts); without one of them, off. Never raises."""
+    try:
         try:
             L.os.remove(L.SLEEP_PLACE)
         except OSError:
             pass
-        t = _sl_rtc_s()                  # (only the time since it counts)
+        t = _sl_rtc_s()
         if pos is not None and s0 >= 0 and t is not None:
             with _open(L.SLEEP_PLACE, "w") as f:
                 f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, t))
     except Exception as e:
         L._bug_once("bug sleep place %s" % repr(e)[:60],
                     ("sleep place", type(e)))
-    return line
+
+def _sl_rtc_set():
+    """The board clock was set (an NTP answer, a fix): SLEEP_PLACE's pair was
+    measured on the old one. Again from the boot's base (GPS's time run on by
+    the uptime), or off: a step must not move the time it keeps."""
+    k = _sl_base[0]
+    if k is None:
+        _sl_keep(None, -1)
+    else:
+        _sl_keep(k[:2], k[2] + L._stamp())
 
 def _sl_place():
     """(lat, lon, UTC at uptime 0) by the last sleep's SLEEP_PLACE and the

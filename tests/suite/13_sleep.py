@@ -529,11 +529,19 @@ try:
     _sl["h_files"] = sorted(os.listdir(_sl_dir))
     with open(os.path.join(_sl_dir, _sl["h_files"][0])) as f_:
         _sl["h_n"] = len(f_.read().splitlines()) - 2
-    check("SLEEP-HANDOFF: the new gap's record not written, the filled one's "
-          "stands; the fill up to the fix's time, not the board clock's",
-          _sl["h_err"] == 28 and _sl_read() == _sl_old and _sl["h_n"] == 2
-          and gl._bat._sl_rec[0] is not None,
-          repr((_sl["h_err"], _sl_read(), _sl["h_n"])))
+    _sl["h_left"] = (_sl_read(), gl._bat._sl_rec[0])
+    gl._bat._sl_boot(False)              # the next boot, a fix later
+    gl.log["clock"] = (220000000 + 9 * gl.SLEEP_GHOST + gl._stamp(),
+                       gl._stamp())
+    _sl_ticks(2000, step=1000)
+    check("SLEEP-HANDOFF: the new gap's record not written, the filled one is "
+          "dropped and no later boot fills it again; the fill up to the fix's "
+          "time, not the board clock's",
+          _sl["h_err"] == 28 and _sl["h_n"] == 2
+          and _sl["h_left"] == (None, None)
+          and sorted(os.listdir(_sl_dir)) == _sl["h_files"],
+          repr((_sl["h_err"], _sl["h_left"], _sl["h_n"],
+                os.listdir(_sl_dir))))
     for n_ in os.listdir(_sl_dir):
         os.remove(os.path.join(_sl_dir, n_))
     _sl_setup()
@@ -543,6 +551,34 @@ try:
     gl._bat._sl_save("button")
     check("SLEEP-PLACE-OLD: a sleep that cannot write its own SLEEP_PLACE "
           "leaves no older one", not os.path.exists(gl.SLEEP_PLACE))
+
+    # SLEEP-REANCHOR: the board clock set (an NTP step) moves no kept time:
+    # SLEEP_PLACE again from the boot's base, off without one
+    _sl_setup()
+    RTC.dt = (2026, 12, 14, 0, 9, 0, 0, 0)
+    gl._bat._sl_base[0] = (47.5, 19.05, 220000000 - gl._stamp())
+    RTC.dt = (2027, 3, 1, 0, 9, 0, 0, 0)               # stepped
+    gl._bat._sl_rtc_set()
+    with open(gl.SLEEP_PLACE) as f_:
+        _sl["ra"] = f_.read().split()
+    _sl_t = gl._bat._sl_rtc_s()
+    gl._bat._sl_base[0] = None
+    gl._bat._sl_rtc_set()
+    _sl_set, _sl_calls = gl._bat._sl_rtc_set, []
+    gl._bat._sl_rtc_set = lambda: _sl_calls.append(True)
+    gl.log["clock"], gl._ntp[0] = None, (230000000, gl._stamp())
+    gl._rtc_set[0] = False
+    try:
+        gl._rtc_sync(_clock[0])
+    finally:
+        gl._bat._sl_rtc_set = _sl_set
+    check("SLEEP-REANCHOR: setting the board clock writes SLEEP_PLACE again "
+          "from the base (GPS time), takes it off without one; _rtc_sync "
+          "calls it",
+          abs(int(_sl["ra"][2]) - 220000000) <= 1 and _sl["ra"][3] == str(_sl_t)
+          and not os.path.exists(gl.SLEEP_PLACE) and _sl_calls == [True],
+          repr((_sl["ra"], _sl_t, _sl_calls)))
+    gl._ntp[0], gl._rtc_ntp[0], gl._rtc_set[0] = None, None, False
 
     # SLEEP-PLACE-FAIL: the place not written: the gap is saved all the same
     _sl_setup()
