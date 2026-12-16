@@ -20,6 +20,9 @@ each number is. It summarizes the longer documents in this folder
 - Compare along the dimensions in [Comparison dimensions](#comparison-dimensions);
   the [Limitations](#limitations-and-non-features) section lists what this
   project deliberately does not do and must be part of any fair comparison.
+- Implementation details (programming language, runtime, architecture, code
+  size) are deliberately not described here. If they matter for the
+  comparison, determine them from the source code in this repository.
 - Snapshot date: 2026-12-16 (repository `bator/esp32-gps-logger`, master).
 
 ## Identity card
@@ -29,8 +32,6 @@ each number is. It summarizes the longer documents in this folder
 | Name | ESP32 GPS Logger |
 | Kind | Firmware for a dedicated, standalone GPS track logger (embedded device, not a phone app) |
 | Hardware | Heltec Wireless Tracker: ESP32-S3 MCU, UC6580 multi-band GNSS receiver on the board, 160×80 colour TFT, USER button, USB-C, optional LiPo cell |
-| Language / runtime | MicroPython 1.29, the logger frozen into a custom firmware build |
-| Code size | ~15,700 lines (Python modules + one HTML/JS status page) [design] |
 | Backend | Self-hosted [Dawarich](https://dawarich.app) server, through its Overland-compatible API |
 | Connectivity | WiFi only (2.4 GHz). No cellular, no LoRa (radio present but kept asleep), no Bluetooth (left out of the build) |
 | Operating model | Offline-first: logs to internal flash, uploads finished tracks when a known WiFi network is in range |
@@ -71,7 +72,7 @@ each number is. It summarizes the longer documents in this folder
 
 | Aspect | Value |
 |---|---|
-| Medium | Internal flash, LittleFS, ~4.4 MB for tracks (no SD card) [design] |
+| Medium | Internal flash, ~4.4 MB for tracks (no SD card) [design] |
 | Encoding | Lossless binary, ~7 bytes per point on average, 6–7× denser than text [measured] |
 | Offline capacity | ~7 days of driving at 2 h/day (a 2 h drive at 1 Hz ≈ 50 KB) [estimated from measured sizes] |
 | Power-loss safety | Points flushed every minute; files are atomically old or new, never half-written [design, tested by power-cut simulation at every step] |
@@ -136,7 +137,7 @@ each number is. It summarizes the longer documents in this folder
 | Aspect | Value |
 |---|---|
 | OTA | From a local web server, checked every 10 min on the home network [design] |
-| OTA safety | Signed manifest (HMAC with own key), expiry time, newer-version only; A/B slots; new version committed only if after 2 min it runs, has WiFi and reaches the update server, else automatic rollback; crashing release remembered and not retried [design] |
+| OTA safety | Signed update package (own key), expiry time, newer-version only; A/B slots; new version committed only if after 2 min it runs, has WiFi and reaches the update server, else automatic rollback; crashing release remembered and not retried [design] |
 | TLS | Server verified against a configured root certificate; unverified uploads refused by default (`UPLOAD_UNVERIFIED`: never / home only / everywhere) [design] |
 | API key protection | No redirects followed; key not sent to foreign networks [design] |
 | Status page | Optional token (`WEB_TOKEN`); can be limited to the home network [design] |
@@ -146,10 +147,10 @@ each number is. It summarizes the longer documents in this folder
 
 | Aspect | Value |
 |---|---|
-| Install | Build MicroPython 1.29 firmware with ESP-IDF 5.5.2 on Linux, flash over USB, copy `.env` and certificate with the install script [design] |
+| Install | Build the firmware from source on Linux, flash over USB, copy `.env` and certificate with the install script [design] |
 | Configuration | One `.env` text file on the device; invalid values fall back to defaults and are logged [design] |
 | Server | Requires a self-hosted Dawarich instance (or reachable Dawarich server) |
-| Skills needed | Comfortable with Linux command line, Python tooling, flashing boards; no soldering needed (GNSS is on the board) |
+| Skills needed | Comfortable with the Linux command line, building from source and flashing boards; no soldering needed (GNSS is on the board) |
 | Testing | >1,500 automated checks in CI; power-cut simulation for tracks and OTA, receiver fault simulation, fuzzing of corrupted data, web load/abuse tests, real measured battery curves [design] |
 
 ## Limitations and non-features
@@ -166,8 +167,8 @@ A fair comparison must include these:
    wake from deep sleep needs a button press.
 6. No phone app, no notifications, no geofence alerts, no sharing features.
 7. Display clock and page times fixed to Hungarian time (CET/CEST).
-8. Building firmware requires a full ESP-IDF toolchain; no prebuilt release
-   images are documented.
+8. The firmware must be built from source; no prebuilt release images are
+   documented.
 9. No licence file: reuse terms are not defined.
 10. Single-maintainer project.
 
