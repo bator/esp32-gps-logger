@@ -725,7 +725,13 @@ the loop as `sleep_tick`.
   nothing is written for such a sleep. After a button wake the gap record
   itself (place and clock) is the base, over the file. Whenever the board
   clock is set, the file is written again from the base against the new value,
-  with the place alone while its time is unknown, or taken off without a base.
+  with the place alone while its time is unknown, or taken off without a base
+  (or when it cannot be written). It is written as `.tmp` and renamed: a write
+  that fails awake keeps the last complete one and is tried again at the next
+  look; a sleep that cannot write its own takes the older one off. A power-on
+  boot rewrites it at once as a place with no time (a sleep before the first
+  GPS time since that power-on gets no points), its clock field a value the
+  older firmware refuses.
   A filled gap whose next record fails to save is
   dropped, so it is never filled twice (that sleep's start is lost with it).
 

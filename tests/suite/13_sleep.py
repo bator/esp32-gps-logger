@@ -554,7 +554,7 @@ try:
         _sl["old"] = f_.read().split()
     check("SLEEP-PLACE-OLD: without a board clock SLEEP_PLACE is this "
           "sleep's place with no time, never an older one",
-          _sl["old"] == ["47.500000", "19.050000", "-1", "-1"],
+          _sl["old"] == ["47.500000", "19.050000", "-1", "9999999999"],
           repr(_sl["old"]))
 
     # SLEEP-LAST: the kept place follows the recorded points while awake and
@@ -618,6 +618,58 @@ try:
           repr((_sl["ra"], _sl_t, _sl_calls)))
     gl._ntp[0], gl._rtc_ntp[0], gl._rtc_set[0] = None, None, False
 
+    # SLEEP-PLACE-ATOMIC: a failed write awake keeps the last complete place
+    # and is tried again; a power-on boot writes the place without its time
+    # (a line an older firmware refuses), and a clock set that cannot rewrite
+    # it takes it off
+    _sl_setup(active=False, clock_s=None)
+    gl._bat._sl_base[0] = None
+    gl.log["clock"] = (220000000, gl._stamp())
+    _sl_bug, _sl_open_w = gl._bug_once, gl._bat._open
+
+    def _sl_noplace_w(path, mode):
+        if "w" in mode and path.startswith(gl.SLEEP_PLACE):
+            raise OSError(28, "full")
+        return _sl_open_w(path, mode)
+
+    def _sl_words():
+        try:
+            with open(gl.SLEEP_PLACE) as f:
+                return f.read().split()
+        except OSError:
+            return None
+
+    gl.log["prev"] = (47.6, 19.1)
+    _sl_ticks(2000, step=1000)
+    gl._bug_once = lambda *a_: None
+    gl._bat._open = _sl_noplace_w
+    gl.log["prev"] = (47.7, 19.2)
+    try:
+        _sl_ticks(70000, step=1000)
+        _sl["at_fail"] = _sl_words()
+    finally:
+        gl._bat._open = _sl_open_w
+    _sl_ticks(70000, step=1000)
+    _sl["at_retry"] = _sl_words()
+    gl.log_reset()
+    _reset_cause[0] = 1
+    gl._bat._sl_boot(False)
+    _sl["at_cold"] = _sl_words()
+    gl._bat._open = _sl_noplace_w
+    try:
+        gl._bat._sl_rtc_set()
+    finally:
+        gl._bat._open, gl._bug_once = _sl_open_w, _sl_bug
+    check("SLEEP-PLACE-ATOMIC: a failed write keeps the old place and is "
+          "tried again; a power-on leaves no time on flash; a clock set that "
+          "cannot rewrite the place takes it off",
+          _sl["at_fail"][:2] == ["47.600000", "19.100000"]
+          and _sl["at_retry"][:2] == ["47.700000", "19.200000"]
+          and _sl["at_cold"] == ["47.700000", "19.200000", "-1", "9999999999"]
+          and _sl_words() is None,
+          repr((_sl["at_fail"], _sl["at_retry"], _sl["at_cold"],
+                _sl_words())))
+
     # SLEEP-PLACE-FAIL: the place not written: the gap is saved all the same
     _sl_setup()
     gl._rtc_set[0], gl._rtc_ntp[0] = True, None
@@ -625,7 +677,7 @@ try:
     _sl_bug, _sl_open_w = gl._bug_once, gl._bat._open
 
     def _sl_noplace(path, mode):
-        if path == gl.SLEEP_PLACE:
+        if "w" in mode and path.startswith(gl.SLEEP_PLACE):
             raise OSError(28, "full")
         return _sl_open_w(path, mode)
 

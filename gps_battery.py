@@ -791,6 +791,10 @@ _sl_base = [None]                        # (lat, lon, UTC at uptime 0 or None):
                                          # the last known place (SLEEP_PLACE)
 _sl_seen = [None]                        # Stamp of the last look at it awake
 SLEEP_NOTE = 60                          # s between those looks
+_sl_dirty = [False]                      # SLEEP_PLACE's last write failed
+SLEEP_NO_CLOCK = 9999999999              # the board clock's field of a place
+                                         # with no time (older firmware reads
+                                         # it as a clock gone back: refused)
 SLEEP_CHECK = 5000                       # ms between the stay's looks (pending()
                                          # lists the flash)
 
@@ -868,7 +872,9 @@ def _sl_boot(idle, saved=False):
     _sl_est[0] = None
     _sl_t0[0] = L._stamp()
     _sl_seen[0] = None
-    _sl_base[0] = _sl_place()            # (now: no NTP has set the clock yet)
+    k = _sl_base[0] = _sl_place()        # (now: no NTP has set the clock yet)
+    if k is not None and k[2] is None and not _sl_keep(k[:2], -1):
+        _sl_off()                        # (no time the clock cannot vouch for)
     try:
         r = _sl_rec[0] = _sl_load()
         if r is None:
@@ -973,7 +979,7 @@ def _sl_note():
         return
     _sl_seen[0] = L._stamp()
     k = _sl_base[0]
-    if (k is not None and k[2] is not None
+    if (not _sl_dirty[0] and k is not None and k[2] is not None
             and L._dist(k[0], k[1], pos[0], pos[1]) <= L.STILL_RADIUS):
         return
     s0 = L._utc_s(c)
@@ -1150,39 +1156,52 @@ def _sl_save(why):
             _sl_drop()                   # again, though this sleep's start
         raise                            # is lost with it)
     _sl_rec[0] = _sl_est[0] = None
-    _sl_keep(pos, s0)                    # (the gap is saved either way)
+    if not _sl_keep(pos, s0):            # (the gap is saved either way)
+        _sl_off()                        # (an older sleep's place: none)
     return line
+
+def _sl_off():
+    """SLEEP_PLACE taken off. Never raises."""
+    try:
+        L.os.remove(L.SLEEP_PLACE)
+    except OSError:
+        pass
 
 def _sl_keep(pos, s0):
     """SLEEP_PLACE anew: pos at UTC s0, against the board clock as it is now
     (only the time since counts); without s0 (-1) or a board clock the place
-    alone; without pos, off. Never raises."""
+    alone; without pos, off. Written beside it and renamed over it: a failed
+    write leaves the last complete one (_sl_dirty: _sl_note tries again).
+    -> True once written. Never raises."""
     try:
-        try:
-            L.os.remove(L.SLEEP_PLACE)
-        except OSError:
-            pass
         if pos is None:
-            return
-        t = _sl_rtc_s()
-        if s0 < 0 or t is None:
-            s0 = t = -1
-        with _open(L.SLEEP_PLACE, "w") as f:
-            f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, t))
+            _sl_off()
+        else:
+            t = _sl_rtc_s()
+            if s0 < 0 or t is None:
+                s0, t = -1, SLEEP_NO_CLOCK
+            tmp = L.SLEEP_PLACE + ".tmp"
+            with _open(tmp, "w") as f:
+                f.write("%.6f %.6f %d %d\n" % (pos[0], pos[1], s0, t))
+            L.os.rename(tmp, L.SLEEP_PLACE)
+        _sl_dirty[0] = False
+        return True
     except Exception as e:
+        _sl_dirty[0] = True
         L._bug_once("bug sleep place %s" % repr(e)[:60],
                     ("sleep place", type(e)))
+        return False
 
 def _sl_rtc_set():
     """The board clock was set (an NTP answer, a fix): SLEEP_PLACE's pair was
     measured on the old one. Again from the base (GPS's time run on by the
-    uptime), the place alone without a time, or off: a step must not move the
-    time it keeps."""
+    uptime), the place alone without a time, or off (also when it cannot be
+    written): a step must not move the time it keeps."""
     k = _sl_base[0]
     if k is None:
-        _sl_keep(None, -1)
-    else:
-        _sl_keep(k[:2], -1 if k[2] is None else k[2] + L._stamp())
+        _sl_off()
+    elif not _sl_keep(k[:2], -1 if k[2] is None else k[2] + L._stamp()):
+        _sl_off()
 
 def _sl_place():
     """(lat, lon, UTC at uptime 0 or None) by SLEEP_PLACE, the last known

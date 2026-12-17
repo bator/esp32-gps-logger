@@ -156,7 +156,8 @@ lights the display.
   the gap waits for a fix, or is filled by the board clock before the board
   sleeps again. A sleep without a fix starts its gap at the last known
   place: the newest recorded one, kept across a reset or a power cut too
-  (then the time needs a fix, not the board clock). A board carried
+  (then the time needs a fix, not the board clock: a sleep with no GPS time
+  since that power-on gets no points). A board carried
   elsewhere without a fix, asleep or switched off, still gets
   its points at the place it fell asleep: nothing tells when it moved.
 - **Not:** on a computer's USB (`sleep kept: on USB`), in the first minute
