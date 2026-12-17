@@ -447,7 +447,8 @@ try:
           _sl["motion"] is None and len(_deepsleeps) == n_)
     # SLEEP-CARRY: a sleep without a fix in its boot starts its gap at the
     # last sleep's place, the time run on by the board clock as the boot
-    # found it (NTP setting it later changes nothing); not after a power-on
+    # found it (NTP setting it later changes nothing); after a power-on the
+    # place stays, without a time
     _sl_setup()
     gl._rtc_set[0], gl._rtc_ntp[0] = True, None
     RTC.dt = (2026, 12, 14, 0, 8, 0, 0, 0)
@@ -471,12 +472,12 @@ try:
     _sl["cold"] = gl._bat._sl_save("button").split()
     check("SLEEP-CARRY: without a fix the gap starts at the last sleep's "
           "place, its time by the board clock at the boot (an NTP-set clock "
-          "is not taken for UTC); a power-on takes the place off",
+          "is not taken for UTC); a power-on keeps the place, not its time",
           abs(int(_sl["carry"][0]) - 220003600) <= 1
           and _sl["carry"][1:4] == ["47.500000", "19.050000",
                                     str(_sl_ntp_t)]
-          and _sl["cold"][:4] == ["-1", "-", "-", "-1"]
-          and not os.path.exists(gl.SLEEP_PLACE),
+          and _sl["cold"][:4] == ["-1", "47.500000", "19.050000", "-1"]
+          and os.path.exists(gl.SLEEP_PLACE),
           repr((_sl["carry"], _sl["cold"], _sl_ntp_t)))
     _reset_cause[0] = 1
 
@@ -549,8 +550,45 @@ try:
         f_.write("1.000000 2.000000 1 1\n")
     RTC.dt = (2000, 1, 1, 5, 0, 0, 0, 0)              # no board clock
     gl._bat._sl_save("button")
-    check("SLEEP-PLACE-OLD: a sleep that cannot write its own SLEEP_PLACE "
-          "leaves no older one", not os.path.exists(gl.SLEEP_PLACE))
+    with open(gl.SLEEP_PLACE) as f_:
+        _sl["old"] = f_.read().split()
+    check("SLEEP-PLACE-OLD: without a board clock SLEEP_PLACE is this "
+          "sleep's place with no time, never an older one",
+          _sl["old"] == ["47.500000", "19.050000", "-1", "-1"],
+          repr(_sl["old"]))
+
+    # SLEEP-LAST: the kept place follows the recorded points while awake and
+    # outlives a reset: a sleep with a GPS time but no position starts there
+    _sl_setup(active=False, clock_s=None)
+    gl._bat._sl_base[0] = None
+    gl.log["clock"] = (220000000, gl._stamp())
+
+    def _sl_at(pos_=None):
+        if pos_:
+            gl.log["prev"] = pos_
+            _sl_ticks(70000, step=1000)
+        try:
+            with open(gl.SLEEP_PLACE) as f:
+                return f.read().split()[:2]
+        except OSError:
+            return None
+
+    _sl["last"] = [_sl_at((47.6, 19.1)),
+                   _sl_at((47.6001, 19.1)),        # 11 m: not rewritten
+                   _sl_at((47.7, 19.2))]
+    gl.log_reset()
+    _reset_cause[0] = 1
+    gl._bat._sl_boot(False)
+    gl.log["clock"] = (220007200, gl._stamp())
+    _sl["reset"] = gl._bat._sl_save("button").split()
+    check("SLEEP-LAST: the last known place is kept while awake (past "
+          "STILL_RADIUS) and across a reset",
+          _sl["last"] == [["47.600000", "19.100000"],
+                          ["47.600000", "19.100000"],
+                          ["47.700000", "19.200000"]]
+          and _sl["reset"][1:3] == ["47.700000", "19.200000"]
+          and abs(int(_sl["reset"][0]) - 220007200) <= 1,
+          repr((_sl["last"], _sl["reset"])))
 
     # SLEEP-REANCHOR: the board clock set (an NTP step) moves no kept time:
     # SLEEP_PLACE again from the boot's base, off without one

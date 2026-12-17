@@ -714,15 +714,19 @@ the loop as `sleep_tick`.
   tracks. A fill that fails (the flash under `MIN_FREE` for it) keeps
   `/sleep` and tries again a minute on. A sleep before the gap was filled
   keeps its start, unless its wake is known by the board clock: then it is
-  filled first (`_sl_save`). A sleep without a fix in its boot takes place
-  and time from `/sleep_place` (the last sleep's), run on by the board clock
-  as the boot found it, then by the uptime: an NTP-set clock is never taken
-  for UTC. A power-on takes `/sleep_place` off. A fix before the first sleep
-  is needed to establish it: a first sleep without one has no start and no
-  place, and nothing is written for it. After a button wake the gap record
+  filled first (`_sl_save`). `/sleep_place` is the last known place: written
+  by each sleep, and while awake with a fix's clock every `SLEEP_NOTE` s once
+  it is past `STILL_RADIUS` from the kept one (`_sl_note`), so a reset or a
+  power cut does not leave an old one. A sleep without a fix in its boot
+  takes its place from it, and its time run on by the board clock as the boot
+  found it, then by the uptime: an NTP-set clock is never taken for UTC, and
+  after a power-on (which cleared the clock) the file gives the place only,
+  the time waits for a fix. A board that never recorded a point has no file:
+  nothing is written for such a sleep. After a button wake the gap record
   itself (place and clock) is the base, over the file. Whenever the board
   clock is set, the file is written again from the base against the new value,
-  or taken off without one. A filled gap whose next record fails to save is
+  with the place alone while its time is unknown, or taken off without a base.
+  A filled gap whose next record fails to save is
   dropped, so it is never filled twice (that sleep's start is lost with it).
 
 ## Watchdog and recovery
